@@ -121,18 +121,20 @@ function Invoke-NoTunnelDisableAdapterPowerSaving {
     return
   }
 
-  $restorePath = Join-Path $runRoot 'adapter_power_saving_restore_note.txt'
-  "Adapter: $($adapter.Name)" | Out-File -LiteralPath $restorePath -Encoding UTF8
-  "Description: $($adapter.InterfaceDescription)" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
-  "Captured: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
-  try {
-    Get-NetAdapterPowerManagement -Name $adapter.Name | Format-List | Out-String -Width 220 |
-      Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
-  } catch {
-    'Get-NetAdapterPowerManagement was unavailable.' | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
+  $powerState = Get-NroPowerManagementSnapshot -Adapter $adapter
+  if ($null -eq $powerState) {
+    Write-Host 'Could not capture restorable adapter power-management state. No change was made.'
+    return
   }
 
-  if (Confirm-NroFix "Disable network adapter power saving for '$($adapter.Name)'? A restore note was saved. This does not change EEE/advanced adapter properties.") {
+  if (Confirm-NroFix "Disable network adapter power saving for '$($adapter.Name)'? A machine-readable restore snapshot will be saved first.") {
+    $restoreRecord = [ordered]@{
+      Type = 'AdapterPowerManagement'
+      CapturedAt = (Get-Date).ToString('o')
+      Adapter = Get-NroAdapterIdentity -Adapter $adapter
+      PreviousValues = $powerState
+    }
+    $restorePath = Save-NroRestoreRecord -RunRoot $runRoot -Record $restoreRecord
     if (Get-Command Disable-NetAdapterPowerManagement -ErrorAction SilentlyContinue) {
       Disable-NetAdapterPowerManagement -Name $adapter.Name -ErrorAction Continue
     } elseif (Get-Command Set-NetAdapterPowerManagement -ErrorAction SilentlyContinue) {
@@ -140,7 +142,7 @@ function Invoke-NoTunnelDisableAdapterPowerSaving {
     } else {
       Write-Host 'No NetAdapter power-management setter cmdlet is available. Use Device Manager manually if needed.'
     }
-    "Attempted adapter power saving change for $($adapter.Name). Restore note: $restorePath" |
+    "Attempted adapter power saving change for $($adapter.Name). Undo with: .\Undo-NetRouteChanges.ps1 -SnapshotPath '$restorePath'" |
       Tee-Object -FilePath (Join-Path $runRoot 'adapter_power_saving_change.txt')
   }
 }
@@ -171,16 +173,46 @@ function Invoke-NoTunnelChangeDns {
   }
 
   $restorePath = Join-Path $runRoot 'dns_restore_note.txt'
+  $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction SilentlyContinue
+  if (-not $adapter -or -not $adapter.InterfaceGuid) {
+    Write-Host 'Could not identify the active adapter for a restorable DNS snapshot. No change was made.'
+    return
+  }
+  $interfaceGuid = ([guid]$adapter.InterfaceGuid).ToString('B')
+  $registryPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$interfaceGuid"
+  $registryPathV6 = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces\$interfaceGuid"
+  if (-not (Test-Path -LiteralPath $registryPath)) {
+    Write-Host 'Could not read the adapter DNS configuration key. No change was made.'
+    return
+  }
+  $staticNameServerV4 = ''
+  $staticNameServerV6 = ''
+  try { $staticNameServerV4 = [string](Get-ItemProperty -LiteralPath $registryPath -Name NameServer -ErrorAction SilentlyContinue).NameServer } catch {}
+  if (Test-Path -LiteralPath $registryPathV6) {
+    try { $staticNameServerV6 = [string](Get-ItemProperty -LiteralPath $registryPathV6 -Name NameServer -ErrorAction SilentlyContinue).NameServer } catch {}
+  }
+  $originalStaticServers = @()
+  foreach ($nameServer in @($staticNameServerV4, $staticNameServerV6)) {
+    $originalStaticServers += @([string]$nameServer -split '[,;\s]+' | Where-Object { $_ })
+  }
+  $usesAutomaticDns = ($originalStaticServers.Count -eq 0)
   $original = @(Get-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ServerAddresses)
-  $quotedOriginal = ($original | ForEach-Object { "'$_'" }) -join ', '
   "InterfaceIndex: $($route.InterfaceIndex)" | Out-File -LiteralPath $restorePath -Encoding UTF8
-  "Original IPv4 DNS: $($original -join ', ')" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
-  "Restore command:" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
-  "Set-DnsClientServerAddress -InterfaceIndex $($route.InterfaceIndex) -ServerAddresses @($quotedOriginal)" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
+  "Current IPv4 DNS: $($original -join ', ')" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
+  "Original mode: $(if ($usesAutomaticDns) { 'automatic (DHCP)' } else { 'static' })" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
+  'Restore command: .\Undo-NetRouteChanges.ps1' | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
 
-  if (Confirm-NroFix "Change adapter DNS to $($servers -join ', ')? This is persistent until changed back. Restore note saved to $restorePath.") {
+  if (Confirm-NroFix "Change adapter DNS to $($servers -join ', ')? This is persistent until changed back. A restore snapshot will be saved first.") {
+    $restoreRecord = [ordered]@{
+      Type = 'DnsServerAddresses'
+      CapturedAt = (Get-Date).ToString('o')
+      Adapter = Get-NroAdapterIdentity -Adapter $adapter
+      UsesAutomaticDns = $usesAutomaticDns
+      PreviousServerAddresses = $originalStaticServers
+    }
+    $manifestPath = Save-NroRestoreRecord -RunRoot $runRoot -Record $restoreRecord
     Set-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -ServerAddresses $servers -ErrorAction Continue
-    "Set DNS to: $($servers -join ', ')" | Tee-Object -FilePath (Join-Path $runRoot 'dns_change.txt')
+    "Set DNS to: $($servers -join ', '). Undo with: .\Undo-NetRouteChanges.ps1 -SnapshotPath '$manifestPath'" | Tee-Object -FilePath (Join-Path $runRoot 'dns_change.txt')
   }
 }
 

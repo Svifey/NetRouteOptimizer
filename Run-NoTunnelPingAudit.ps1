@@ -1,7 +1,8 @@
 param(
   [int]$PingCount = 30,
   [int]$LoadedPingCount = 30,
-  [int]$DnsAttempts = 4
+  [int]$DnsAttempts = 4,
+  [string]$Preset = ''
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -226,25 +227,8 @@ function Invoke-NoTunnelQuickDnsCheck {
     $currentServers = @($Context.DnsServers -split ',\s*' | Where-Object { $_ })
   }
 
-  $resolverItems = New-Object System.Collections.Generic.List[object]
-  $index = 1
-  foreach ($server in $currentServers) {
-    $resolverItems.Add([pscustomobject]@{ Provider = "Current DNS $index"; Server = $server }) | Out-Null
-    $index++
-  }
-  foreach ($item in @(
-    @{ Provider = 'Cloudflare'; Server = '1.1.1.1' },
-    @{ Provider = 'Google'; Server = '8.8.8.8' },
-    @{ Provider = 'Quad9'; Server = '9.9.9.9' }
-  )) {
-    $resolverItems.Add([pscustomobject]$item) | Out-Null
-  }
-
-  $resolvers = $resolverItems | Group-Object Server | ForEach-Object {
-    [pscustomobject]@{ Provider = (($_.Group | Select-Object -ExpandProperty Provider) -join ' / '); Server = $_.Name }
-  }
-
-  $names = @('google.com','discord.com','cloudflare.com','riotgames.com')
+  $resolvers = Get-NroDnsResolvers -CurrentServers $currentServers
+  $names = @('google.com','cloudflare.com') + @((Get-NroServiceTargets -Preset $script:NroPreset | Where-Object { $_.Kind -eq 'Hostname' } | Select-Object -ExpandProperty Target -Unique))
   foreach ($resolver in $resolvers) {
     foreach ($name in $names) {
       Invoke-NroDnsTiming -Name $name -Server $resolver.Server -Attempts $Attempts -Provider $resolver.Provider
@@ -258,6 +242,7 @@ Start-Transcript -Path (Join-Path $logRoot 'transcript.txt') -Force | Out-Null
 
 Write-Host "No-tunnel ping audit folder: $runRoot"
 
+$script:NroPreset = $Preset
 $context = Get-NroNetworkContext
 Save-NroJson -Data $context -Path (Join-Path $runRoot 'network_context.json')
 ($context | Format-List | Out-String -Width 220).TrimEnd() |
@@ -281,6 +266,9 @@ foreach ($target in @(
   [pscustomobject]@{ ServiceGroup = 'General'; Service = 'Cloudflare'; Target = 'cloudflare.com' }
 )) {
   $idleTargets.Add($target) | Out-Null
+}
+foreach ($target in (Get-NroServiceTargets -Preset $Preset | Where-Object ServiceGroup -eq 'Gaming')) {
+  $idleTargets.Add([pscustomobject]@{ ServiceGroup = $target.ServiceGroup; Service = $target.Service; Target = $target.Target }) | Out-Null
 }
 $idleTargets = $idleTargets | Sort-Object Target -Unique
 

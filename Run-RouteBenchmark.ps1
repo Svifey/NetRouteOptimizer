@@ -1,7 +1,8 @@
 param(
   [int]$ResolveAttempts = 8,
   [int]$PingCount = 40,
-  [int]$TraceMaxHops = 18
+  [int]$TraceMaxHops = 18,
+  [string]$Preset = ''
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -18,7 +19,7 @@ Write-Host "Route benchmark folder: $runRoot"
 $context = Get-NroNetworkContext
 Save-NroJson -Data $context -Path (Join-Path $runRoot 'network_context.json')
 
-$serviceTargets = Get-NroServiceTargets
+$serviceTargets = Get-NroServiceTargets -Preset $Preset
 $hostnameTargets = @($serviceTargets | Where-Object Kind -eq 'Hostname')
 $directIpTargets = @($serviceTargets | Where-Object Kind -eq 'IP')
 $hostnames = @($hostnameTargets | Select-Object -ExpandProperty Target -Unique)
@@ -52,8 +53,7 @@ foreach ($target in $hostnameTargets) {
   }
 }
 foreach ($target in $directIpTargets) {
-  $source = 'Direct IP'
-  if ($target.Target -in @('172.64.153.46', '104.18.34.210')) { $source = 'Previous finding' }
+  $source = 'Configured IP'
   $targetRows.Add([pscustomobject]@{
     ServiceGroup = $target.ServiceGroup
     Service = $target.Service

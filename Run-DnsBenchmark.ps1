@@ -1,5 +1,6 @@
 param(
-  [int]$Attempts = 7
+  [int]$Attempts = 7,
+  [string]$Preset = ''
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -21,33 +22,10 @@ if (-not [string]::IsNullOrWhiteSpace($context.DnsServers)) {
   $currentServers = @($context.DnsServers -split ',\s*' | Where-Object { $_ })
 }
 
-$resolverItems = New-Object System.Collections.Generic.List[object]
-$index = 1
-foreach ($server in $currentServers) {
-  $resolverItems.Add([pscustomobject]@{ Provider = "Current DNS $index"; Server = $server }) | Out-Null
-  $index++
-}
-foreach ($item in @(
-  @{ Provider = 'ISP secondary'; Server = '213.57.22.5' },
-  @{ Provider = 'ISP primary'; Server = '213.57.2.5' },
-  @{ Provider = 'Cloudflare primary'; Server = '1.1.1.1' },
-  @{ Provider = 'Cloudflare secondary'; Server = '1.0.0.1' },
-  @{ Provider = 'Google primary'; Server = '8.8.8.8' },
-  @{ Provider = 'Google secondary'; Server = '8.8.4.4' },
-  @{ Provider = 'Quad9'; Server = '9.9.9.9' }
-)) {
-  $resolverItems.Add([pscustomobject]$item) | Out-Null
-}
-
-$resolvers = $resolverItems |
-  Group-Object Server |
-  ForEach-Object {
-    $names = ($_.Group | Select-Object -ExpandProperty Provider) -join ' / '
-    [pscustomobject]@{ Provider = $names; Server = $_.Name }
-  }
+$resolvers = Get-NroDnsResolvers -CurrentServers $currentServers
 
 $namesToTest = @(
-  (Get-NroServiceTargets | Where-Object Kind -eq 'Hostname' | Select-Object -ExpandProperty Target)
+  (Get-NroServiceTargets -Preset $Preset | Where-Object Kind -eq 'Hostname' | Select-Object -ExpandProperty Target)
   'valorant.com'
 ) | Select-Object -Unique
 

@@ -4,7 +4,7 @@ Ethernet adapter settings can affect latency, but they should be tested carefull
 
 ## Safe Testing Rule
 
-Change one thing at a time, retest, and keep a restore note.
+Change one thing at a time, retest, and keep the generated restore snapshot. `Undo-NetRouteChanges.ps1` can restore the latest saved adapter change set.
 
 Use:
 

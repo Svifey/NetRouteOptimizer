@@ -305,6 +305,7 @@ if ($baselineContext) {
   $lines.Add("- Default gateway: $($baselineContext.DefaultGateway)") | Out-Null
   $lines.Add("- DNS servers: $($baselineContext.DnsServers)") | Out-Null
   $lines.Add("- WARP appeared active during baseline: $($baselineContext.WarpAppearsActive)") | Out-Null
+  if ($baselineContext.WarpStatusSource) { $lines.Add("- WARP status source: $($baselineContext.WarpStatusSource)") | Out-Null }
 }
 if ($gatewayPing) {
   $lines.Add("- Gateway ping: avg $($gatewayPing.AvgMs) ms, max $($gatewayPing.MaxMs) ms, loss $($gatewayPing.LossPercent)%, jitter $($gatewayPing.JitterMs) ms.") | Out-Null

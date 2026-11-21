@@ -15,20 +15,11 @@ This is the practical ExitLag-lite path: prove whether WARP or a cheap VPS tunne
 
 ## Safety
 
-NetRouteOptimizer does not:
+NetRouteOptimizer is read-only by default. Network and adapter settings change only after you type `YES`. Before a persistent DNS or adapter change, it saves a machine-readable snapshot. Run `.Undo-NetRouteChanges.ps1` to restore the most recent saved change set, or pass a specific `network_changes_before.json` path with `-SnapshotPath`.
 
-- Edit the hosts file.
-- Disable IPv6.
-- Change MTU permanently.
-- Change registry.
-- Disable Windows Defender.
-- Disable firewall.
-- Touch Riot Vanguard.
-- Install random optimizer tools.
-- Make permanent DNS or routing changes.
-- Start heavy downloads automatically.
+The benchmarks do not change DNS or adapter settings. The confirmation-based fixes can change DNS, adapter power management, or adapter power-saving properties. They do not edit the hosts file, disable IPv6, change MTU, firewall, Defender, registry settings, or Riot Vanguard, and they do not start downloads.
 
-Admin is not required for the normal benchmarks. If a future step would need admin, do it manually only after understanding it.
+The normal benchmarks do not require administrator rights. Applying adapter or DNS changes and restoring them may require an elevated PowerShell window. `Apply-EthernetPowerSavingTest.ps1` requires administrator rights.
 
 ## Quick Start Menu
 
@@ -57,7 +48,10 @@ Menu options:
 8. Run no-tunnel ping audit
 9. Apply safe no-tunnel fixes
 10. Open no-tunnel ping guide
+11. Undo latest network changes
 ```
+
+For options 1–5 and 8, the menu asks which game preset to benchmark. Presets and targets are stored in `config\netrouteoptimizer.json`; change `defaultGamePreset` there or choose `All`, `Valorant`, `CS2`, or `Fortnite` at the prompt. The preset hostnames are representative service checks; they do not identify or ping the game server for a particular match.
 
 ## Recommended Test Order
 
@@ -78,14 +72,17 @@ Menu options:
 .\optional-wireguard-vps\Test-NormalVsWireGuard.ps1
 .\Run-NoTunnelPingAudit.ps1
 .\Apply-SafeNoTunnelFixes.ps1
+.\Undo-NetRouteChanges.ps1
 .\Generate-Report.ps1
 ```
+
+To choose a preset in a direct command, pass `-Preset CS2`, `-Preset Fortnite`, `-Preset Valorant`, or `-Preset All`.
 
 ## Service Groups
 
 The scripts group results by use case:
 
-- Gaming: Riot/Valorant endpoints, Riot account/API, Discord.
+- Gaming: selected game-preset hostnames and Discord.
 - Streaming: YouTube, Twitch.
 - General: Google, Cloudflare, public DNS ping targets.
 - Downloads/CDN: Steam and Epic hostnames without downloading anything.
@@ -98,7 +95,7 @@ Detects the active adapter, link speed, local IP, gateway, DNS servers, public I
 
 ### Run-DnsBenchmark.ps1
 
-Tests current DNS plus several public resolver options.
+Detects DNS servers configured on the active adapter and benchmarks them alongside the resolver options in `config\netrouteoptimizer.json`.
 
 It recommends DNS based on measured lookup time and failures only. It does not change DNS.
 
@@ -106,7 +103,7 @@ It recommends DNS based on measured lookup time and failures only. It does not c
 
 Repeatedly resolves service hostnames, pings each resolved IP, records min/avg/max/loss/jitter, and saves traceroute logs.
 
-It tests the configured Riot and Cloudflare service routes.
+It tests the service hostnames and addresses configured for the selected game preset.
 
 ### Run-WarpComparison.ps1
 
@@ -133,7 +130,7 @@ Generates a decision report with a clear answer:
 - Disable adapter power saving / EEE and retest
 - No no-tunnel fix found
 
-It also gives best setup by use case: gaming, general browsing, streaming, and downloads/CDN.
+It also gives best setup by use case: gaming, general browsing, streaming, and downloads/CDN. WARP detection uses `warp-cli status` when the CLI is installed, and otherwise checks for an active WARP adapter.
 
 ### Run-NoTunnelPingAudit.ps1
 
@@ -143,9 +140,17 @@ It does not start heavy downloads and does not change settings.
 
 ### Apply-SafeNoTunnelFixes.ps1
 
-Offers a confirmation-based menu for safe local actions such as flushing DNS cache, clearing Delivery Optimization cache, reviewing background network apps, disabling adapter power saving after a restore note, and changing DNS only after benchmark review.
+Offers a confirmation-based menu for local actions such as flushing DNS cache, clearing Delivery Optimization cache, reviewing background network apps, disabling adapter power management, and changing DNS after benchmark review.
 
-It does not edit hosts, disable IPv6, change MTU, touch registry, disable firewall/Defender, touch Vanguard, or install tools.
+Each persistent adapter or DNS change writes a `network_changes_before.json` restore snapshot. Use `Undo-NetRouteChanges.ps1` to restore it. It does not edit hosts, disable IPv6, change MTU, disable firewall/Defender, touch Vanguard, or install tools.
+
+### Apply-EthernetPowerSavingTest.ps1
+
+Requires an elevated PowerShell window. It saves the original matching adapter properties in a restore snapshot before changing them. Use `Undo-NetRouteChanges.ps1` to restore them.
+
+### Undo-NetRouteChanges.ps1
+
+Restores the newest saved adapter/DNS change set. To restore a particular run, pass its `network_changes_before.json` path with `-SnapshotPath`. It asks you to type `YES` before applying the saved values.
 
 ## Interpreting Results
 

@@ -40,6 +40,98 @@ function Save-NroJson {
   $Data | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $Path -Encoding UTF8
 }
 
+function Get-NroConfig {
+  $path = Join-Path $script:NroProjectRoot 'config\netrouteoptimizer.json'
+  if (-not (Test-Path -LiteralPath $path)) {
+    throw "NetRouteOptimizer config is missing: $path"
+  }
+  try {
+    return (Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
+  } catch {
+    throw "Could not read NetRouteOptimizer config '$path': $($_.Exception.Message)"
+  }
+}
+
+function Get-NroDnsResolvers {
+  param([string[]]$CurrentServers = @())
+  $items = New-Object System.Collections.Generic.List[object]
+  $index = 1
+  foreach ($server in @($CurrentServers | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -Unique)) {
+    $items.Add([pscustomobject]@{ Provider = "Current DNS $index"; Server = ([string]$server).Trim() }) | Out-Null
+    $index++
+  }
+  foreach ($resolver in (Get-NroConfig).dnsResolvers) {
+    if ($resolver.provider -and $resolver.server) {
+      $items.Add([pscustomobject]@{ Provider = [string]$resolver.provider; Server = [string]$resolver.server }) | Out-Null
+    }
+  }
+  return @($items | Group-Object Server | ForEach-Object {
+    $providers = ($_.Group | Select-Object -ExpandProperty Provider -Unique) -join ' / '
+    [pscustomobject]@{ Provider = $providers; Server = $_.Name }
+  })
+}
+
+function Get-NroDefaultGamePreset {
+  $config = Get-NroConfig
+  if ($config.defaultGamePreset) { return [string]$config.defaultGamePreset }
+  return 'All'
+}
+
+function Read-NroGamePreset {
+  $config = Get-NroConfig
+  $choices = @($config.gamePresets.PSObject.Properties.Name | Sort-Object)
+  $default = Get-NroDefaultGamePreset
+  Write-Host "Game presets: All, $($choices -join ', ')"
+  $answer = Read-Host "Preset [$default]"
+  if ([string]::IsNullOrWhiteSpace($answer)) { return $default }
+  return $answer.Trim()
+}
+
+function Save-NroRestoreRecord {
+  param(
+    [Parameter(Mandatory=$true)][string]$RunRoot,
+    [Parameter(Mandatory=$true)]$Record
+  )
+  $path = Join-Path $RunRoot 'network_changes_before.json'
+  $records = @()
+  if (Test-Path -LiteralPath $path) {
+    try { $records = @(Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) } catch { throw "Existing restore manifest is unreadable: $path" }
+  }
+  $records += $Record
+  Save-NroJson -Data $records -Path $path
+  return $path
+}
+
+function Get-NroAdapterIdentity {
+  param([Parameter(Mandatory=$true)]$Adapter)
+  $guid = ''
+  if ($Adapter.InterfaceGuid) { $guid = ([guid]$Adapter.InterfaceGuid).ToString('B') }
+  $interfaceIndex = $Adapter.ifIndex
+  if (-not $interfaceIndex -and $Adapter.InterfaceIndex) { $interfaceIndex = $Adapter.InterfaceIndex }
+  [pscustomobject]@{
+    InterfaceGuid = $guid
+    InterfaceIndex = [int]$interfaceIndex
+    Name = [string]$Adapter.Name
+    Description = [string]$Adapter.InterfaceDescription
+  }
+}
+
+function Get-NroPowerManagementSnapshot {
+  param([Parameter(Mandatory=$true)]$Adapter)
+  $getter = Get-Command Get-NetAdapterPowerManagement -ErrorAction SilentlyContinue
+  $setter = Get-Command Set-NetAdapterPowerManagement -ErrorAction SilentlyContinue
+  if (-not $getter -or -not $setter) { return $null }
+  try { $state = Get-NetAdapterPowerManagement -Name $Adapter.Name -ErrorAction Stop } catch { return $null }
+  $values = [ordered]@{}
+  foreach ($property in $state.PSObject.Properties) {
+    if ($setter.Parameters.ContainsKey($property.Name) -and $property.Name -ne 'Name') {
+      $values[$property.Name] = $property.Value
+    }
+  }
+  if ($values.Count -eq 0) { return $null }
+  return $values
+}
+
 function ConvertTo-NroSafeFileName {
   param([Parameter(Mandatory=$true)][string]$Value)
   return ($Value -replace '[^a-zA-Z0-9._-]', '_')
@@ -68,16 +160,40 @@ function Get-NroPublicIp {
 function Test-NroWarpActive {
   $adapterMatch = $false
   $processMatch = $false
+  $cliFound = $false
+  $cliActive = $false
+  $cliStatus = 'Unavailable'
+  $statusSource = 'Adapter fallback'
   try {
     $adapterMatch = [bool](Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'WARP|Cloudflare' -and $_.Status -eq 'Up' })
   } catch {}
   try {
     $processMatch = [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'warp|cloudflare' })
   } catch {}
+  $warpCli = Get-Command 'warp-cli' -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($warpCli) {
+    $cliFound = $true
+    $statusSource = 'warp-cli status'
+    try {
+      $statusLines = @(& $warpCli.Source status 2>&1)
+      $cliStatus = ($statusLines | ForEach-Object { [string]$_ }) -join ' '
+      if ($LASTEXITCODE -ne 0) {
+        $cliStatus = "Command failed: $cliStatus"
+      } elseif ($cliStatus -match '(?i)\bconnected\b' -and $cliStatus -notmatch '(?i)\b(disconnected|connecting|disconnecting|reconnecting)\b') {
+        $cliActive = $true
+      }
+    } catch {
+      $cliStatus = "Command error: $($_.Exception.Message)"
+    }
+  }
+  $appearsActive = if ($cliFound) { $cliActive } else { $adapterMatch }
   [pscustomobject]@{
-    AppearsActive = ($adapterMatch -or $processMatch)
+    AppearsActive = $appearsActive
     AdapterDetected = $adapterMatch
     ProcessDetected = $processMatch
+    WarpCliDetected = $cliFound
+    WarpCliStatus = $cliStatus
+    StatusSource = $statusSource
   }
 }
 
@@ -90,7 +206,7 @@ function Get-NroNetworkContext {
     try { $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop } catch {}
     try { $ipConfig = Get-NetIPConfiguration -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop } catch {}
     try {
-      $dns = Get-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction Stop |
+      $dns = Get-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop |
         Select-Object -ExpandProperty ServerAddresses
     } catch {}
   }
@@ -109,6 +225,9 @@ function Get-NroNetworkContext {
     WarpAppearsActive = $warp.AppearsActive
     WarpAdapterDetected = $warp.AdapterDetected
     WarpProcessDetected = $warp.ProcessDetected
+    WarpCliDetected = $warp.WarpCliDetected
+    WarpCliStatus = $warp.WarpCliStatus
+    WarpStatusSource = $warp.StatusSource
   }
 }
 
@@ -306,27 +425,35 @@ function ConvertTo-NroMarkdownTable {
 }
 
 function Get-NroServiceTargets {
-  $targets = @(
-    [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Valorant/Riot'; Target = 'glz-eu-1.eu.a.pvp.net'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Valorant/Riot'; Target = 'pd.eu.a.pvp.net'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Valorant/Riot'; Target = 'shared.eu.a.pvp.net'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Riot account/API'; Target = 'riotgames.com'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Discord voice/app'; Target = 'discord.com'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Previous good Riot/Cloudflare route'; Target = '172.64.153.46'; Kind = 'IP' },
-    [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Previous bad Riot/Cloudflare route'; Target = '104.18.34.210'; Kind = 'IP' },
-    [pscustomobject]@{ ServiceGroup = 'Streaming'; Service = 'YouTube'; Target = 'youtube.com'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Streaming'; Service = 'Twitch'; Target = 'twitch.tv'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'General'; Service = 'Google'; Target = 'google.com'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'General'; Service = 'Cloudflare'; Target = 'cloudflare.com'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'General'; Service = 'Cloudflare DNS'; Target = '1.1.1.1'; Kind = 'IP' },
-    [pscustomobject]@{ ServiceGroup = 'General'; Service = 'Cloudflare DNS secondary'; Target = '1.0.0.1'; Kind = 'IP' },
-    [pscustomobject]@{ ServiceGroup = 'General'; Service = 'Google DNS'; Target = '8.8.8.8'; Kind = 'IP' },
-    [pscustomobject]@{ ServiceGroup = 'Downloads/CDN'; Service = 'Steam store/CDN'; Target = 'store.steampowered.com'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Downloads/CDN'; Service = 'Steam community'; Target = 'steamcommunity.com'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Downloads/CDN'; Service = 'Epic Games'; Target = 'epicgames.com'; Kind = 'Hostname' },
-    [pscustomobject]@{ ServiceGroup = 'Downloads/CDN'; Service = 'Epic store'; Target = 'store.epicgames.com'; Kind = 'Hostname' }
-  )
-  return $targets
+  param([string]$Preset = '')
+  $config = Get-NroConfig
+  if ([string]::IsNullOrWhiteSpace($Preset)) { $Preset = Get-NroDefaultGamePreset }
+  $available = @($config.gamePresets.PSObject.Properties.Name)
+  if ($Preset -ne 'All' -and $Preset -notin $available) {
+    throw "Unknown game preset '$Preset'. Choose All or one of: $($available -join ', ')"
+  }
+  $targets = New-Object System.Collections.Generic.List[object]
+  foreach ($target in @($config.commonTargets)) {
+    $targets.Add([pscustomobject]@{
+      ServiceGroup = [string]$target.serviceGroup
+      Service = [string]$target.service
+      Target = [string]$target.target
+      Kind = [string]$target.kind
+    }) | Out-Null
+  }
+  $presetsToLoad = if ($Preset -eq 'All') { $available } else { @($Preset) }
+  foreach ($presetName in $presetsToLoad) {
+    $preset = $config.gamePresets.PSObject.Properties[$presetName].Value
+    foreach ($target in @($preset)) {
+      $targets.Add([pscustomobject]@{
+        ServiceGroup = [string]$target.serviceGroup
+        Service = [string]$target.service
+        Target = [string]$target.target
+        Kind = [string]$target.kind
+      }) | Out-Null
+    }
+  }
+  return @($targets | Group-Object ServiceGroup, Service, Target, Kind | ForEach-Object { $_.Group[0] })
 }
 
 function Get-NroServiceTargetInfo {
@@ -335,7 +462,7 @@ function Get-NroServiceTargetInfo {
   $match = Get-NroServiceTargets | Where-Object { $_.Target.ToLowerInvariant() -eq $normalized } | Select-Object -First 1
   if ($match) { return $match }
 
-  if ($normalized -match 'pvp\.net|riot|valorant|discord|172\.64\.153\.46|104\.18\.34\.210') {
+  if ($normalized -match 'pvp\.net|riot|valorant|discord|steampowered|steamcommunity|epicgames') {
     return [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Inferred gaming route'; Target = $Target; Kind = 'Unknown' }
   }
   if ($normalized -match 'youtube|twitch') {

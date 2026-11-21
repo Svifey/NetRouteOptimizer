@@ -59,6 +59,26 @@ if ($answer -ne 'YES') {
   exit 0
 }
 
+$restoreProperties = @($before | Where-Object { $_.DisplayName -match 'Green Ethernet|Power Saving Mode|Energy Efficient|EEE' } | ForEach-Object {
+  [pscustomobject]@{
+    DisplayName = [string]$_.DisplayName
+    RegistryKeyword = [string]$_.RegistryKeyword
+    DisplayValue = [string]$_.DisplayValue
+  }
+})
+if ($restoreProperties.Count -eq 0) {
+  Write-Host 'No matching adapter properties were found; there is nothing to change.'
+  exit 0
+}
+$restoreRecord = [ordered]@{
+  Type = 'AdvancedAdapterProperties'
+  CapturedAt = (Get-Date).ToString('o')
+  Adapter = Get-NroAdapterIdentity -Adapter $adapter
+  Properties = $restoreProperties
+}
+$restoreManifest = Save-NroRestoreRecord -RunRoot $runRoot -Record $restoreRecord
+Write-Host "Restore snapshot saved: $restoreManifest"
+
 $results = New-Object System.Collections.Generic.List[object]
 foreach ($setting in @('Green Ethernet', 'Power Saving Mode')) {
   $prop = Get-NetAdapterAdvancedProperty -Name $adapter.Name -DisplayName $setting -ErrorAction SilentlyContinue
