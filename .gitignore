@@ -1,0 +1,19 @@
+# Per-run network data may contain local/public IPs, gateways, DNS, and traceroutes
+results/
+**/results/
+
+# Generated exports and archives
+*.zip
+*.7z
+*.rar
+
+# Windows filesystem leftovers
+$RECYCLE.BIN/
+*.lnk
+Thumbs.db
+Desktop.ini
+
+# PowerShell/editor temporary files
+*.tmp
+*.bak
+*.swp
