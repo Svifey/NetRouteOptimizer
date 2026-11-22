@@ -24,7 +24,7 @@ This can improve latency or stability only when the VPS has a better path to the
 - It does not rent or configure a VPS.
 - It does not change DNS permanently.
 - It does not change routes permanently.
-- It does not touch firewall, Defender, IPv6, MTU, registry, hosts file, Riot Vanguard, or game files.
+- It does not touch firewall, Defender, IPv6, MTU, registry, hosts file, anti-cheat services, or game files.
 
 ## When This Is Worth Trying
 
@@ -34,7 +34,7 @@ Try this after:
 2. Cloudflare WARP is mixed, worse, or not enough.
 3. You can test a cheap VPS for a short period instead of committing long term.
 
-Likely first test regions for Israel/EU gaming:
+Example first test regions for EU game servers (pick regions near the servers you actually play on):
 
 - Frankfurt
 - Amsterdam
@@ -62,6 +62,5 @@ Then choose option `5`.
 
 ## Read Before Renting Anything
 
-- `VPS_SELECTION_GUIDE.md`
 - `WIREGUARD_SAFETY_NOTES.md`
 

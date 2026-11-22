@@ -1,7 +1,6 @@
 param(
   [int]$PingCount = 30,
-  [int]$DnsAttempts = 5,
-  [string]$Preset = ''
+  [int]$DnsAttempts = 5
 )
 
 . "$PSScriptRoot\..\NetRouteCommon.ps1"
@@ -14,8 +13,7 @@ function Invoke-WireGuardPhase {
     [Parameter(Mandatory=$true)][string]$PhaseName,
     [Parameter(Mandatory=$true)][string]$PhaseRoot,
     [int]$PingCount,
-    [int]$DnsAttempts,
-    [string]$Preset
+    [int]$DnsAttempts
   )
 
   New-Item -ItemType Directory -Path $PhaseRoot -Force | Out-Null
@@ -30,7 +28,7 @@ function Invoke-WireGuardPhase {
   if (-not [string]::IsNullOrWhiteSpace($context.DefaultGateway)) {
     $targetItems.Add([pscustomobject]@{ ServiceGroup = 'Local Network'; Service = 'Default gateway'; Target = $context.DefaultGateway; Kind = 'IP' }) | Out-Null
   }
-  foreach ($target in (Get-NroServiceTargets -Preset $Preset)) { $targetItems.Add($target) | Out-Null }
+  foreach ($target in (Get-NroServiceTargets)) { $targetItems.Add($target) | Out-Null }
   $targetItems = $targetItems | Sort-Object Target -Unique
 
   $pingRows = foreach ($target in $targetItems) {
@@ -83,12 +81,12 @@ Start-Transcript -Path (Join-Path $logRoot 'transcript.txt') -Force | Out-Null
 Write-Host "WireGuard comparison folder: $runRoot"
 Write-Host 'Phase 1: testing normal route. Make sure WireGuard is disconnected.'
 Read-Host 'Press Enter when WireGuard is disconnected'
-Invoke-WireGuardPhase -PhaseName 'normal' -PhaseRoot (Join-Path $runRoot 'normal') -PingCount $PingCount -DnsAttempts $DnsAttempts -Preset $Preset
+Invoke-WireGuardPhase -PhaseName 'normal' -PhaseRoot (Join-Path $runRoot 'normal') -PingCount $PingCount -DnsAttempts $DnsAttempts
 
 Write-Host ''
 Write-Host 'Connect WireGuard manually, wait until the tunnel is active, then press Enter.'
 Read-Host 'Press Enter when WireGuard is connected'
-Invoke-WireGuardPhase -PhaseName 'wireguard' -PhaseRoot (Join-Path $runRoot 'wireguard') -PingCount $PingCount -DnsAttempts $DnsAttempts -Preset $Preset
+Invoke-WireGuardPhase -PhaseName 'wireguard' -PhaseRoot (Join-Path $runRoot 'wireguard') -PingCount $PingCount -DnsAttempts $DnsAttempts
 
 Write-Host ''
 Write-Host 'Disconnect WireGuard manually, then press Enter.'

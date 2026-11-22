@@ -1,7 +1,6 @@
 param(
   [int]$PingCount = 30,
-  [int]$DnsAttempts = 5,
-  [string]$Preset = ''
+  [int]$DnsAttempts = 5
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -14,8 +13,7 @@ function Invoke-WarpPhase {
     [Parameter(Mandatory=$true)][string]$PhaseName,
     [Parameter(Mandatory=$true)][string]$PhaseRoot,
     [int]$PingCount,
-    [int]$DnsAttempts,
-    [string]$Preset
+    [int]$DnsAttempts
   )
 
   New-Item -ItemType Directory -Path $PhaseRoot -Force | Out-Null
@@ -29,7 +27,7 @@ function Invoke-WarpPhase {
   if (-not [string]::IsNullOrWhiteSpace($context.DefaultGateway)) {
     $targetItems.Add([pscustomobject]@{ ServiceGroup = 'Local Network'; Service = 'Default gateway'; Target = $context.DefaultGateway; Kind = 'IP' }) | Out-Null
   }
-  foreach ($target in (Get-NroServiceTargets -Preset $Preset)) { $targetItems.Add($target) | Out-Null }
+  foreach ($target in (Get-NroServiceTargets)) { $targetItems.Add($target) | Out-Null }
   $targetItems = $targetItems | Sort-Object Target -Unique
 
   $pingRows = foreach ($target in $targetItems) {
@@ -82,12 +80,12 @@ Start-Transcript -Path (Join-Path $logRoot 'transcript.txt') -Force | Out-Null
 Write-Host "WARP comparison folder: $runRoot"
 Write-Host 'Phase 1: testing normal connection. Make sure Cloudflare WARP is OFF.'
 Read-Host 'Press Enter when WARP is OFF'
-Invoke-WarpPhase -PhaseName 'normal' -PhaseRoot (Join-Path $runRoot 'normal') -PingCount $PingCount -DnsAttempts $DnsAttempts -Preset $Preset
+Invoke-WarpPhase -PhaseName 'normal' -PhaseRoot (Join-Path $runRoot 'normal') -PingCount $PingCount -DnsAttempts $DnsAttempts
 
 Write-Host ''
 Write-Host 'Turn Cloudflare WARP ON manually, wait until it is connected, then press Enter.'
 Read-Host 'Press Enter when WARP is ON'
-Invoke-WarpPhase -PhaseName 'warp' -PhaseRoot (Join-Path $runRoot 'warp') -PingCount $PingCount -DnsAttempts $DnsAttempts -Preset $Preset
+Invoke-WarpPhase -PhaseName 'warp' -PhaseRoot (Join-Path $runRoot 'warp') -PingCount $PingCount -DnsAttempts $DnsAttempts
 
 Write-Host ''
 Write-Host 'Turn Cloudflare WARP OFF manually, wait until normal internet is restored, then press Enter.'

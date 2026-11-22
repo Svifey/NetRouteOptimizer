@@ -1,8 +1,7 @@
 param(
   [int]$ResolveAttempts = 8,
   [int]$PingCount = 40,
-  [int]$TraceMaxHops = 18,
-  [string]$Preset = ''
+  [int]$TraceMaxHops = 18
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -19,7 +18,7 @@ Write-Host "Route benchmark folder: $runRoot"
 $context = Get-NroNetworkContext
 Save-NroJson -Data $context -Path (Join-Path $runRoot 'network_context.json')
 
-$serviceTargets = Get-NroServiceTargets -Preset $Preset
+$serviceTargets = Get-NroServiceTargets
 $hostnameTargets = @($serviceTargets | Where-Object Kind -eq 'Hostname')
 $directIpTargets = @($serviceTargets | Where-Object Kind -eq 'IP')
 $hostnames = @($hostnameTargets | Select-Object -ExpandProperty Target -Unique)
@@ -53,7 +52,7 @@ foreach ($target in $hostnameTargets) {
   }
 }
 foreach ($target in $directIpTargets) {
-  $source = 'Configured IP'
+  $source = 'Direct IP'
   $targetRows.Add([pscustomobject]@{
     ServiceGroup = $target.ServiceGroup
     Service = $target.Service
@@ -96,7 +95,7 @@ foreach ($target in $targets) {
 $winner = Get-NroPingWinnerSummary -Rows $pingRows
 $rotationRows = foreach ($name in $hostnames) {
   $ips = @($targets | Where-Object Hostname -eq $name | Select-Object -ExpandProperty IP -Unique)
-  $pings = @($pingRows | Where-Object Hostname -eq $name | Where-Object { $_.AvgMs -ne $null })
+  $pings = @($pingRows | Where-Object Hostname -eq $name | Where-Object { $null -ne $_.AvgMs })
   $bestAvg = if ($pings.Count) { ($pings | Sort-Object AvgMs | Select-Object -First 1).AvgMs } else { $null }
   $worstAvg = if ($pings.Count) { ($pings | Sort-Object AvgMs -Descending | Select-Object -First 1).AvgMs } else { $null }
   $targetInfo = Get-NroServiceTargetInfo -Target $name
@@ -108,8 +107,8 @@ $rotationRows = foreach ($name in $hostnames) {
     IPs = ($ips -join ', ')
     BestAvgMs = $bestAvg
     WorstAvgMs = $worstAvg
-    AvgSpreadMs = if ($bestAvg -ne $null -and $worstAvg -ne $null) { [Math]::Round([double]$worstAvg - [double]$bestAvg, 2) } else { $null }
-    RouteRotationRisk = if ($ips.Count -gt 1 -and $bestAvg -ne $null -and $worstAvg -ne $null -and ([double]$worstAvg - [double]$bestAvg) -ge 25) { 'High' } elseif ($ips.Count -gt 1) { 'Present' } else { 'Low' }
+    AvgSpreadMs = if ($null -ne $bestAvg -and $null -ne $worstAvg) { [Math]::Round([double]$worstAvg - [double]$bestAvg, 2) } else { $null }
+    RouteRotationRisk = if ($ips.Count -gt 1 -and $null -ne $bestAvg -and $null -ne $worstAvg -and ([double]$worstAvg - [double]$bestAvg) -ge 25) { 'High' } elseif ($ips.Count -gt 1) { 'Present' } else { 'Low' }
   }
 }
 Save-NroTable -Data $rotationRows -CsvPath (Join-Path $runRoot 'route_rotation_analysis.csv') -TextPath (Join-Path $runRoot 'route_rotation_analysis.txt')

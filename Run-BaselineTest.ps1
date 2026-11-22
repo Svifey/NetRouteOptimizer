@@ -1,6 +1,5 @@
 param(
-  [int]$PingCount = 30,
-  [string]$Preset = ''
+  [int]$PingCount = 30
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -34,7 +33,7 @@ if (-not [string]::IsNullOrWhiteSpace($context.DefaultGateway)) {
     Target = $context.DefaultGateway
   }) | Out-Null
 }
-foreach ($target in (Get-NroServiceTargets -Preset $Preset)) {
+foreach ($target in (Get-NroServiceTargets)) {
   $targetItems.Add([pscustomobject]@{
     ServiceGroup = $target.ServiceGroup
     Service = $target.Service

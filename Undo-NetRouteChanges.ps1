@@ -1,111 +1,121 @@
 param(
-  [string]$SnapshotPath = ''
+  # Undo every applied change without the menu (still asks for YES once).
+  [switch]$All
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
 
-$ErrorActionPreference = 'Stop'
-$resultsRoot = Join-Path $PSScriptRoot 'results'
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
 
-if ([string]::IsNullOrWhiteSpace($SnapshotPath)) {
-  $Snapshot = Get-ChildItem -LiteralPath $resultsRoot -Filter 'network_changes_before.json' -File -Recurse -ErrorAction SilentlyContinue |
-    Where-Object { -not (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'network_changes_undone.txt')) } |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-  if (-not $Snapshot) {
-    Write-Host 'No unapplied network-change snapshots were found under results\.'
-    exit 1
-  }
-  $SnapshotPath = $Snapshot.FullName
-}
+function Undo-NroChange {
+  param([Parameter(Mandatory=$true)]$Record)
 
-if ((Split-Path -Leaf $SnapshotPath) -ne 'network_changes_before.json' -or -not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) {
-  Write-Host 'SnapshotPath must point to an existing network_changes_before.json file.'
-  exit 1
-}
-
-$records = @(Get-Content -LiteralPath $SnapshotPath -Raw | ConvertFrom-Json)
-if ($records.Count -eq 0) {
-  Write-Host "The snapshot is empty: $SnapshotPath"
-  exit 1
-}
-
-Write-Host 'This will restore the saved adapter DNS and adapter settings from:'
-Write-Host $SnapshotPath
-Write-Host 'Network adapters may briefly disconnect while settings are restored.'
-$answer = Read-Host 'Type YES to restore these saved settings'
-if ($answer -ne 'YES') {
-  Write-Host 'Cancelled.'
-  exit 0
-}
-
-function Get-NroSnapshotAdapter {
-  param([Parameter(Mandatory=$true)]$SavedAdapter)
-  $adapters = @(Get-NetAdapter -ErrorAction Stop)
-  if (-not [string]::IsNullOrWhiteSpace([string]$SavedAdapter.InterfaceGuid)) {
-    $savedGuid = ([string]$SavedAdapter.InterfaceGuid).Trim('{}').ToLowerInvariant()
-    $match = $adapters | Where-Object {
-      $_.InterfaceGuid -and ([guid]$_.InterfaceGuid).ToString('N').ToLowerInvariant() -eq $savedGuid.Replace('-', '')
-    } | Select-Object -First 1
-    if ($match) { return $match }
-  }
-  if (-not [string]::IsNullOrWhiteSpace([string]$SavedAdapter.Name)) {
-    return ($adapters | Where-Object Name -eq $SavedAdapter.Name | Select-Object -First 1)
-  }
-  return $null
-}
-
-$errors = New-Object System.Collections.Generic.List[string]
-for ($i = $records.Count - 1; $i -ge 0; $i--) {
-  $record = $records[$i]
+  $before = $Record.Before
   try {
-    $adapter = Get-NroSnapshotAdapter -SavedAdapter $record.Adapter
-    if (-not $adapter) { throw "Could not find saved adapter '$($record.Adapter.Name)' ($($record.Adapter.Description))." }
-
-    switch ([string]$record.Type) {
-      'DnsServerAddresses' {
-        Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses -ErrorAction Stop
-        $servers = @($record.PreviousServerAddresses | ForEach-Object { [string]$_ } | Where-Object { $_ })
-        if ($servers.Count -gt 0) {
-          Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses $servers -ErrorAction Stop
-          Write-Host "Restored saved static DNS servers on $($adapter.Name): $($servers -join ', ')"
+    switch ($Record.Type) {
+      'DnsServers' {
+        $servers = @($before.ServerAddresses | Where-Object { $_ })
+        if ($servers.Count -eq 0) {
+          Set-DnsClientServerAddress -InterfaceAlias $Record.AdapterName -ResetServerAddresses -ErrorAction Stop
+          Write-Host "  DNS on '$($Record.AdapterName)' reset to automatic (DHCP)."
         } else {
-          Write-Host "Restored automatic DNS on $($adapter.Name)."
+          Write-Host "  Previous DNS servers: $($servers -join ', ')"
+          Write-Host '  If those came from your router automatically (DHCP), choose A to go back to automatic instead.'
+          $mode = Read-Host '  Restore [E]xact previous servers or [A]utomatic/DHCP? (E/A)'
+          if ($mode -match '^[Aa]') {
+            Set-DnsClientServerAddress -InterfaceAlias $Record.AdapterName -ResetServerAddresses -ErrorAction Stop
+            Write-Host "  DNS on '$($Record.AdapterName)' reset to automatic (DHCP)."
+          } else {
+            Set-DnsClientServerAddress -InterfaceAlias $Record.AdapterName -ServerAddresses $servers -ErrorAction Stop
+            Write-Host "  DNS on '$($Record.AdapterName)' restored to $($servers -join ', ')."
+          }
         }
       }
       'AdapterPowerManagement' {
-        $setCommand = Get-Command Set-NetAdapterPowerManagement -ErrorAction Stop
-        $setParams = @{ Name = $adapter.Name; ErrorAction = 'Stop' }
-        foreach ($property in $record.PreviousValues.PSObject.Properties) {
-          if ($setCommand.Parameters.ContainsKey($property.Name)) { $setParams[$property.Name] = $property.Value }
-        }
-        if ($setParams.Count -le 2) { throw 'The snapshot has no power-management settings supported by this Windows version.' }
-        Set-NetAdapterPowerManagement @setParams
-        Write-Host "Restored saved power-management settings on $($adapter.Name)."
+        $value = [string]$before.AllowComputerToTurnOffDevice
+        Set-NetAdapterPowerManagement -Name $Record.AdapterName -AllowComputerToTurnOffDevice $value -ErrorAction Stop
+        Write-Host "  AllowComputerToTurnOffDevice on '$($Record.AdapterName)' restored to $value."
       }
-      'AdvancedAdapterProperties' {
-        foreach ($property in @($record.Properties)) {
-          if ([string]::IsNullOrWhiteSpace([string]$property.DisplayName)) { continue }
-          Set-NetAdapterAdvancedProperty -Name $adapter.Name -DisplayName ([string]$property.DisplayName) -DisplayValue ([string]$property.DisplayValue) -NoRestart -ErrorAction Stop
-          Write-Host "Restored '$($property.DisplayName)' on $($adapter.Name)."
-        }
+      'AdapterAdvancedProperty' {
+        Set-NetAdapterAdvancedProperty -Name $Record.AdapterName -DisplayName $before.DisplayName -DisplayValue $before.DisplayValue -NoRestart -ErrorAction Stop
+        Write-Host "  '$($before.DisplayName)' on '$($Record.AdapterName)' restored to $($before.DisplayValue)."
       }
-      default { throw "Unknown snapshot record type '$($record.Type)'." }
+      default {
+        Write-Host "  Unknown change type '$($Record.Type)'. Skipped."
+        return $false
+      }
     }
+    Set-NroChangeRecordStatus -Path $Record.Path -Status 'Undone'
+    return $true
   } catch {
-    $errors.Add("$($record.Type): $($_.Exception.Message)") | Out-Null
+    Write-Host "  Undo failed: $($_.Exception.Message)"
+    Set-NroChangeRecordStatus -Path $Record.Path -Status 'UndoFailed'
+    return $false
   }
 }
 
-if ($errors.Count -gt 0) {
-  Write-Host ''
-  Write-Host 'Some settings could not be restored. The snapshot remains available so you can retry:'
-  $errors | ForEach-Object { Write-Host "- $_" }
+$records = @(Get-NroChangeRecords)
+$undoable = @($records | Where-Object { $_.Status -in @('Applied', 'UndoFailed') })
+
+Write-Host ''
+Write-Host 'NetRouteOptimizer - undo changes'
+Write-Host ''
+
+if ($records.Count -eq 0) {
+  Write-Host 'No changes have been recorded. NetRouteOptimizer has not changed any settings on this PC.'
+  exit 0
+}
+
+$i = 1
+foreach ($r in $records) {
+  $marker = if ($r.Status -in @('Applied', 'UndoFailed')) { "[$i]" } else { '   ' }
+  Write-Host ("{0} {1}  {2,-11} {3}" -f $marker, $r.CreatedAt, $r.Status, $r.Description)
+  if ($r.Status -in @('Applied', 'UndoFailed')) { $i++ }
+}
+Write-Host ''
+
+if ($undoable.Count -eq 0) {
+  Write-Host 'Nothing to undo. Every recorded change is already undone, cancelled, or failed before applying.'
+  exit 0
+}
+
+if (-not (Test-NroIsAdmin)) {
+  Write-Host 'Undoing network settings needs an elevated PowerShell (Run as administrator).'
+  Write-Host 'Right-click PowerShell, choose "Run as administrator", and run this script again.'
   exit 1
 }
 
-$undoMarker = Join-Path (Split-Path -Parent $SnapshotPath) 'network_changes_undone.txt'
-"Restored from $SnapshotPath at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')" |
-  Out-File -LiteralPath $undoMarker -Encoding UTF8
+if ($All) {
+  $selection = $undoable
+} else {
+  $choice = Read-Host 'Enter a number to undo one change, A to undo all (newest first), or press Enter to cancel'
+  if ([string]::IsNullOrWhiteSpace($choice)) { Write-Host 'Cancelled.'; exit 0 }
+  if ($choice -match '^[Aa]$') {
+    $selection = $undoable
+  } else {
+    $n = 0
+    if (-not [int]::TryParse($choice, [ref]$n) -or $n -lt 1 -or $n -gt $undoable.Count) {
+      Write-Host 'Invalid choice. Nothing was changed.'
+      exit 1
+    }
+    $selection = @($undoable[$n - 1])
+  }
+}
+
 Write-Host ''
-Write-Host 'Restore complete.'
+foreach ($r in $selection) { Write-Host " - $($r.Description)" }
+$confirm = Read-Host "Undo the $(@($selection).Count) change(s) above? Type YES to continue"
+if ($confirm -ne 'YES') { Write-Host 'Cancelled.'; exit 0 }
+
+$ok = 0
+foreach ($r in $selection) {
+  Write-Host ''
+  Write-Host "Undoing: $($r.Description)"
+  if (Undo-NroChange -Record $r) { $ok++ }
+}
+Write-Host ''
+Write-Host "Undone: $ok of $(@($selection).Count)."
+if ($selection | Where-Object { $_.Type -like 'Adapter*' }) {
+  Write-Host 'Adapter changes may need the adapter to reconnect (a few seconds) or a restart to fully apply.'
+}

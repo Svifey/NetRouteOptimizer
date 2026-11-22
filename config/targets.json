@@ -1,0 +1,28 @@
+{
+  "_comment": "Targets every benchmark tests. Edit freely, or copy this file to targets.local.json (git-ignored) to keep personal changes out of the repo. Kind is Hostname or IP. ServiceGroup should be one of: Gaming, Streaming, General, Downloads/CDN.",
+  "targets": [
+    { "ServiceGroup": "Gaming", "Service": "Valorant/Riot (EU)", "Target": "glz-eu-1.eu.a.pvp.net", "Kind": "Hostname" },
+    { "ServiceGroup": "Gaming", "Service": "Valorant/Riot (EU)", "Target": "pd.eu.a.pvp.net", "Kind": "Hostname" },
+    { "ServiceGroup": "Gaming", "Service": "Valorant/Riot (EU)", "Target": "shared.eu.a.pvp.net", "Kind": "Hostname" },
+    { "ServiceGroup": "Gaming", "Service": "Riot account/API", "Target": "riotgames.com", "Kind": "Hostname" },
+    { "ServiceGroup": "Gaming", "Service": "Discord", "Target": "discord.com", "Kind": "Hostname" },
+    { "ServiceGroup": "Streaming", "Service": "YouTube", "Target": "youtube.com", "Kind": "Hostname" },
+    { "ServiceGroup": "Streaming", "Service": "Twitch", "Target": "twitch.tv", "Kind": "Hostname" },
+    { "ServiceGroup": "General", "Service": "Google", "Target": "google.com", "Kind": "Hostname" },
+    { "ServiceGroup": "General", "Service": "Cloudflare", "Target": "cloudflare.com", "Kind": "Hostname" },
+    { "ServiceGroup": "General", "Service": "Cloudflare DNS", "Target": "1.1.1.1", "Kind": "IP" },
+    { "ServiceGroup": "General", "Service": "Cloudflare DNS secondary", "Target": "1.0.0.1", "Kind": "IP" },
+    { "ServiceGroup": "General", "Service": "Google DNS", "Target": "8.8.8.8", "Kind": "IP" },
+    { "ServiceGroup": "Downloads/CDN", "Service": "Steam store", "Target": "store.steampowered.com", "Kind": "Hostname" },
+    { "ServiceGroup": "Downloads/CDN", "Service": "Steam community", "Target": "steamcommunity.com", "Kind": "Hostname" },
+    { "ServiceGroup": "Downloads/CDN", "Service": "Epic Games", "Target": "epicgames.com", "Kind": "Hostname" },
+    { "ServiceGroup": "Downloads/CDN", "Service": "Epic store", "Target": "store.epicgames.com", "Kind": "Hostname" }
+  ],
+  "dnsResolvers": [
+    { "Provider": "Cloudflare primary", "Server": "1.1.1.1" },
+    { "Provider": "Cloudflare secondary", "Server": "1.0.0.1" },
+    { "Provider": "Google primary", "Server": "8.8.8.8" },
+    { "Provider": "Google secondary", "Server": "8.8.4.4" },
+    { "Provider": "Quad9", "Server": "9.9.9.9" }
+  ]
+}

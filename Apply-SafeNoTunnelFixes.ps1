@@ -32,12 +32,12 @@ function Import-NroCsvIfExists {
 function Show-NoTunnelNetworkProcesses {
   $tcp = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue)
   $rows = foreach ($group in ($tcp | Where-Object { $_.OwningProcess -gt 0 } | Group-Object OwningProcess)) {
-    $pid = [int]$group.Name
+    $procId = [int]$group.Name
     $process = $null
-    try { $process = Get-Process -Id $pid -ErrorAction Stop } catch {}
+    try { $process = Get-Process -Id $procId -ErrorAction Stop } catch {}
     [pscustomobject]@{
-      ProcessName = if ($process) { $process.ProcessName } else { "PID_$pid" }
-      PID = $pid
+      ProcessName = if ($process) { $process.ProcessName } else { "PID_$procId" }
+      PID = $procId
       Connections = $group.Count
       Caution = if ($process -and $process.ProcessName -match 'OneDrive|steam|EpicGamesLauncher|EpicWebHelper|EADesktop|EABackgroundService|RiotClient|Discord|chrome|msedge|firefox|brave|qbittorrent|utorrent|bittorrent|transmission|deluge') { 'Gaming-session candidate to close/pause if active.' } else { '' }
     }
@@ -85,26 +85,26 @@ function Invoke-NoTunnelCloseBackgroundApps {
   Save-NroTable -Data $rows -CsvPath (Join-Path $runRoot 'network_processes_before_close.csv') -TextPath (Join-Path $runRoot 'network_processes_before_close.txt')
   $rows | Format-Table ProcessName, PID, Connections, Caution -AutoSize
   Write-Host ''
-  Write-Host 'Protected processes will be skipped: Windows service hosts, Defender/Bitdefender, Riot Vanguard, audio stack, shell, and core system processes.'
+  Write-Host 'Protected processes will be skipped: Windows service hosts, Defender/Bitdefender, anti-cheat (Riot Vanguard), audio stack, shell, and core system processes.'
   $pidText = Read-Host 'Enter comma-separated PIDs to close, or press Enter to cancel'
   if ([string]::IsNullOrWhiteSpace($pidText)) { return }
   $protectedNames = '^(system|idle|registry|smss|csrss|wininit|services|lsass|svchost|explorer|audiodg|vgc|vgtray|MsMpEng|bdservicehost|RtkAudUService64|voicemeeter|iCUE|lghub)$'
   foreach ($pidString in ($pidText -split ',')) {
-    $pid = 0
-    if (-not [int]::TryParse($pidString.Trim(), [ref]$pid)) { continue }
+    $procId = 0
+    if (-not [int]::TryParse($procIdString.Trim(), [ref]$procId)) { continue }
     $process = $null
-    try { $process = Get-Process -Id $pid -ErrorAction Stop } catch {}
+    try { $process = Get-Process -Id $procId -ErrorAction Stop } catch {}
     if (-not $process) {
-      Write-Host "PID $pid not found."
+      Write-Host "PID $procId not found."
       continue
     }
     if ($process.ProcessName -match $protectedNames) {
-      Write-Host "Skipped protected process: $($process.ProcessName) ($pid)"
+      Write-Host "Skipped protected process: $($process.ProcessName) ($procId)"
       continue
     }
-    if (Confirm-NroFix "Close process $($process.ProcessName) ($pid)? Unsaved work in that app could be lost.") {
-      Stop-Process -Id $pid -ErrorAction Continue
-      "Closed $($process.ProcessName) ($pid)" | Out-File -LiteralPath (Join-Path $runRoot 'closed_processes.txt') -Encoding UTF8 -Append
+    if (Confirm-NroFix "Close process $($process.ProcessName) ($procId)? Unsaved work in that app could be lost.") {
+      Stop-Process -Id $procId -ErrorAction Continue
+      "Closed $($process.ProcessName) ($procId)" | Out-File -LiteralPath (Join-Path $runRoot 'closed_processes.txt') -Encoding UTF8 -Append
     }
   }
 }
@@ -121,29 +121,44 @@ function Invoke-NoTunnelDisableAdapterPowerSaving {
     return
   }
 
-  $powerState = Get-NroPowerManagementSnapshot -Adapter $adapter
-  if ($null -eq $powerState) {
-    Write-Host 'Could not capture restorable adapter power-management state. No change was made.'
+  $restorePath = Join-Path $runRoot 'adapter_power_saving_restore_note.txt'
+  "Adapter: $($adapter.Name)" | Out-File -LiteralPath $restorePath -Encoding UTF8
+  "Description: $($adapter.InterfaceDescription)" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
+  "Captured: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
+  try {
+    Get-NetAdapterPowerManagement -Name $adapter.Name | Format-List | Out-String -Width 220 |
+      Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
+  } catch {
+    'Get-NetAdapterPowerManagement was unavailable.' | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
+  }
+
+  $pm = $null
+  try { $pm = Get-NetAdapterPowerManagement -Name $adapter.Name -ErrorAction Stop } catch {}
+  if (-not $pm) {
+    Write-Host 'Could not read the current power-management state, so this change cannot be recorded for undo. Skipping.'
+    return
+  }
+  if ([string]$pm.AllowComputerToTurnOffDevice -eq 'Disabled') {
+    Write-Host 'Adapter power saving is already disabled. Nothing to change.'
     return
   }
 
-  if (Confirm-NroFix "Disable network adapter power saving for '$($adapter.Name)'? A machine-readable restore snapshot will be saved first.") {
-    $restoreRecord = [ordered]@{
-      Type = 'AdapterPowerManagement'
-      CapturedAt = (Get-Date).ToString('o')
-      Adapter = Get-NroAdapterIdentity -Adapter $adapter
-      PreviousValues = $powerState
+  if (Confirm-NroFix "Disable 'Allow the computer to turn off this device' for '$($adapter.Name)'? The current value is saved and can be restored with Undo-NetRouteChanges.ps1.") {
+    if (-not (Test-NroIsAdmin)) {
+      Write-Host 'This change needs an elevated PowerShell (Run as administrator). Nothing was changed.'
+      return
     }
-    $restorePath = Save-NroRestoreRecord -RunRoot $runRoot -Record $restoreRecord
-    if (Get-Command Disable-NetAdapterPowerManagement -ErrorAction SilentlyContinue) {
-      Disable-NetAdapterPowerManagement -Name $adapter.Name -ErrorAction Continue
-    } elseif (Get-Command Set-NetAdapterPowerManagement -ErrorAction SilentlyContinue) {
-      Set-NetAdapterPowerManagement -Name $adapter.Name -AllowComputerToTurnOffDevice Disabled -ErrorAction Continue
-    } else {
-      Write-Host 'No NetAdapter power-management setter cmdlet is available. Use Device Manager manually if needed.'
+    $recordPath = New-NroChangeRecord -Type 'AdapterPowerManagement' -AdapterName $adapter.Name `
+      -Description "Disable AllowComputerToTurnOffDevice on $($adapter.Name)" `
+      -Before ([ordered]@{ AllowComputerToTurnOffDevice = [string]$pm.AllowComputerToTurnOffDevice })
+    try {
+      Set-NetAdapterPowerManagement -Name $adapter.Name -AllowComputerToTurnOffDevice Disabled -ErrorAction Stop
+      Set-NroChangeRecordStatus -Path $recordPath -Status 'Applied' -After ([ordered]@{ AllowComputerToTurnOffDevice = 'Disabled' })
+      Write-Host "Adapter power saving disabled. Undo record: $recordPath"
+    } catch {
+      Set-NroChangeRecordStatus -Path $recordPath -Status 'Failed'
+      Write-Host "Change failed: $($_.Exception.Message)"
     }
-    "Attempted adapter power saving change for $($adapter.Name). Undo with: .\Undo-NetRouteChanges.ps1 -SnapshotPath '$restorePath'" |
-      Tee-Object -FilePath (Join-Path $runRoot 'adapter_power_saving_change.txt')
   }
 }
 
@@ -172,47 +187,37 @@ function Invoke-NoTunnelChangeDns {
     return
   }
 
-  $restorePath = Join-Path $runRoot 'dns_restore_note.txt'
-  $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction SilentlyContinue
-  if (-not $adapter -or -not $adapter.InterfaceGuid) {
-    Write-Host 'Could not identify the active adapter for a restorable DNS snapshot. No change was made.'
+  $adapterName = ''
+  try { $adapterName = (Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop).Name } catch {}
+  if (-not $adapterName) {
+    Write-Host 'Could not detect the active adapter name.'
     return
   }
-  $interfaceGuid = ([guid]$adapter.InterfaceGuid).ToString('B')
-  $registryPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$interfaceGuid"
-  $registryPathV6 = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces\$interfaceGuid"
-  if (-not (Test-Path -LiteralPath $registryPath)) {
-    Write-Host 'Could not read the adapter DNS configuration key. No change was made.'
-    return
-  }
-  $staticNameServerV4 = ''
-  $staticNameServerV6 = ''
-  try { $staticNameServerV4 = [string](Get-ItemProperty -LiteralPath $registryPath -Name NameServer -ErrorAction SilentlyContinue).NameServer } catch {}
-  if (Test-Path -LiteralPath $registryPathV6) {
-    try { $staticNameServerV6 = [string](Get-ItemProperty -LiteralPath $registryPathV6 -Name NameServer -ErrorAction SilentlyContinue).NameServer } catch {}
-  }
-  $originalStaticServers = @()
-  foreach ($nameServer in @($staticNameServerV4, $staticNameServerV6)) {
-    $originalStaticServers += @([string]$nameServer -split '[,;\s]+' | Where-Object { $_ })
-  }
-  $usesAutomaticDns = ($originalStaticServers.Count -eq 0)
-  $original = @(Get-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ServerAddresses)
-  "InterfaceIndex: $($route.InterfaceIndex)" | Out-File -LiteralPath $restorePath -Encoding UTF8
-  "Current IPv4 DNS: $($original -join ', ')" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
-  "Original mode: $(if ($usesAutomaticDns) { 'automatic (DHCP)' } else { 'static' })" | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
-  'Restore command: .\Undo-NetRouteChanges.ps1' | Out-File -LiteralPath $restorePath -Encoding UTF8 -Append
-
-  if (Confirm-NroFix "Change adapter DNS to $($servers -join ', ')? This is persistent until changed back. A restore snapshot will be saved first.") {
-    $restoreRecord = [ordered]@{
-      Type = 'DnsServerAddresses'
-      CapturedAt = (Get-Date).ToString('o')
-      Adapter = Get-NroAdapterIdentity -Adapter $adapter
-      UsesAutomaticDns = $usesAutomaticDns
-      PreviousServerAddresses = $originalStaticServers
+  foreach ($server in $servers) {
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse($server, [ref]$parsed)) {
+      Write-Host "Not a valid IP address: $server. Nothing was changed."
+      return
     }
-    $manifestPath = Save-NroRestoreRecord -RunRoot $runRoot -Record $restoreRecord
-    Set-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -ServerAddresses $servers -ErrorAction Continue
-    "Set DNS to: $($servers -join ', '). Undo with: .\Undo-NetRouteChanges.ps1 -SnapshotPath '$manifestPath'" | Tee-Object -FilePath (Join-Path $runRoot 'dns_change.txt')
+  }
+  $original = @(Get-DnsClientServerAddress -InterfaceAlias $adapterName -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ServerAddresses)
+
+  if (Confirm-NroFix "Change DNS on '$adapterName' from [$($original -join ', ')] to [$($servers -join ', ')]? This stays until changed back; the current servers are saved and can be restored with Undo-NetRouteChanges.ps1.") {
+    if (-not (Test-NroIsAdmin)) {
+      Write-Host 'Changing DNS needs an elevated PowerShell (Run as administrator). Nothing was changed.'
+      return
+    }
+    $recordPath = New-NroChangeRecord -Type 'DnsServers' -AdapterName $adapterName `
+      -Description "Set IPv4 DNS on $adapterName to $($servers -join ', ')" `
+      -Before ([ordered]@{ ServerAddresses = $original })
+    try {
+      Set-DnsClientServerAddress -InterfaceAlias $adapterName -ServerAddresses $servers -ErrorAction Stop
+      Set-NroChangeRecordStatus -Path $recordPath -Status 'Applied' -After ([ordered]@{ ServerAddresses = $servers })
+      Write-Host "DNS changed. Undo record: $recordPath"
+    } catch {
+      Set-NroChangeRecordStatus -Path $recordPath -Status 'Failed'
+      Write-Host "DNS change failed: $($_.Exception.Message)"
+    }
   }
 }
 
@@ -230,14 +235,14 @@ function Invoke-NoTunnelCreateGamingChecklist {
     '- Avoid Discord screen share/upload while playing if ping is unstable.',
     '- Run `.\Run-NoTunnelPingAudit.ps1` if ping feels wrong before using tunnels.',
     '- If loaded ping spikes, fix router SQM/QoS instead of chasing Windows tweaks.',
-    '- If local gateway is clean but Riot/Cloudflare routes are bad, normal local fixes may not solve it.',
+    '- If local gateway is clean but game/CDN routes are bad, normal local fixes may not solve it.',
     '',
     'Do not:',
     '',
     '- Edit hosts file.',
     '- Disable IPv6.',
     '- Disable firewall or Defender.',
-    '- Touch Riot Vanguard.',
+    '- Touch anti-cheat services (Vanguard, FACEIT, etc.).',
     '- Apply registry network tweaks.',
     '- Change MTU permanently without evidence.'
   )
@@ -245,7 +250,7 @@ function Invoke-NoTunnelCreateGamingChecklist {
   Write-Host "Created checklist: $checklistPath"
 }
 
-while ($true) {
+:menu while ($true) {
   Write-Host ''
   Write-Host 'Safe No-Tunnel Fixes'
   Write-Host '1. Flush DNS cache'
@@ -258,7 +263,8 @@ while ($true) {
   Write-Host '8. Create Gaming checklist file'
   Write-Host '0. Exit'
   Write-Host ''
-  Write-Host 'This menu will not edit hosts, disable IPv6, change MTU, touch registry, disable firewall/Defender, touch Vanguard, or install tools.'
+  Write-Host 'Every option asks you to type YES first. Options 6 and 7 change settings; both are recorded and can be undone with Undo-NetRouteChanges.ps1.'
+  Write-Host 'This menu never edits the hosts file, disables IPv6, changes MTU, disables firewall/Defender, touches anti-cheat, or installs tools.'
   $choice = Read-Host 'Choose an option'
 
   switch ($choice) {
@@ -270,7 +276,7 @@ while ($true) {
     '6' { Invoke-NoTunnelDisableAdapterPowerSaving }
     '7' { Invoke-NoTunnelChangeDns }
     '8' { Invoke-NoTunnelCreateGamingChecklist }
-    '0' { break }
+    '0' { break menu }
     default { Write-Host 'Unknown option.' }
   }
 }

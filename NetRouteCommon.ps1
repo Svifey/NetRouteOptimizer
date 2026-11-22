@@ -1,4 +1,5 @@
 $script:NroProjectRoot = $PSScriptRoot
+$script:NroVersion = '1.1.0'
 $script:NroResultsRoot = Join-Path $script:NroProjectRoot 'results'
 
 function Format-NroBytes {
@@ -40,98 +41,6 @@ function Save-NroJson {
   $Data | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $Path -Encoding UTF8
 }
 
-function Get-NroConfig {
-  $path = Join-Path $script:NroProjectRoot 'config\netrouteoptimizer.json'
-  if (-not (Test-Path -LiteralPath $path)) {
-    throw "NetRouteOptimizer config is missing: $path"
-  }
-  try {
-    return (Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
-  } catch {
-    throw "Could not read NetRouteOptimizer config '$path': $($_.Exception.Message)"
-  }
-}
-
-function Get-NroDnsResolvers {
-  param([string[]]$CurrentServers = @())
-  $items = New-Object System.Collections.Generic.List[object]
-  $index = 1
-  foreach ($server in @($CurrentServers | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -Unique)) {
-    $items.Add([pscustomobject]@{ Provider = "Current DNS $index"; Server = ([string]$server).Trim() }) | Out-Null
-    $index++
-  }
-  foreach ($resolver in (Get-NroConfig).dnsResolvers) {
-    if ($resolver.provider -and $resolver.server) {
-      $items.Add([pscustomobject]@{ Provider = [string]$resolver.provider; Server = [string]$resolver.server }) | Out-Null
-    }
-  }
-  return @($items | Group-Object Server | ForEach-Object {
-    $providers = ($_.Group | Select-Object -ExpandProperty Provider -Unique) -join ' / '
-    [pscustomobject]@{ Provider = $providers; Server = $_.Name }
-  })
-}
-
-function Get-NroDefaultGamePreset {
-  $config = Get-NroConfig
-  if ($config.defaultGamePreset) { return [string]$config.defaultGamePreset }
-  return 'All'
-}
-
-function Read-NroGamePreset {
-  $config = Get-NroConfig
-  $choices = @($config.gamePresets.PSObject.Properties.Name | Sort-Object)
-  $default = Get-NroDefaultGamePreset
-  Write-Host "Game presets: All, $($choices -join ', ')"
-  $answer = Read-Host "Preset [$default]"
-  if ([string]::IsNullOrWhiteSpace($answer)) { return $default }
-  return $answer.Trim()
-}
-
-function Save-NroRestoreRecord {
-  param(
-    [Parameter(Mandatory=$true)][string]$RunRoot,
-    [Parameter(Mandatory=$true)]$Record
-  )
-  $path = Join-Path $RunRoot 'network_changes_before.json'
-  $records = @()
-  if (Test-Path -LiteralPath $path) {
-    try { $records = @(Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) } catch { throw "Existing restore manifest is unreadable: $path" }
-  }
-  $records += $Record
-  Save-NroJson -Data $records -Path $path
-  return $path
-}
-
-function Get-NroAdapterIdentity {
-  param([Parameter(Mandatory=$true)]$Adapter)
-  $guid = ''
-  if ($Adapter.InterfaceGuid) { $guid = ([guid]$Adapter.InterfaceGuid).ToString('B') }
-  $interfaceIndex = $Adapter.ifIndex
-  if (-not $interfaceIndex -and $Adapter.InterfaceIndex) { $interfaceIndex = $Adapter.InterfaceIndex }
-  [pscustomobject]@{
-    InterfaceGuid = $guid
-    InterfaceIndex = [int]$interfaceIndex
-    Name = [string]$Adapter.Name
-    Description = [string]$Adapter.InterfaceDescription
-  }
-}
-
-function Get-NroPowerManagementSnapshot {
-  param([Parameter(Mandatory=$true)]$Adapter)
-  $getter = Get-Command Get-NetAdapterPowerManagement -ErrorAction SilentlyContinue
-  $setter = Get-Command Set-NetAdapterPowerManagement -ErrorAction SilentlyContinue
-  if (-not $getter -or -not $setter) { return $null }
-  try { $state = Get-NetAdapterPowerManagement -Name $Adapter.Name -ErrorAction Stop } catch { return $null }
-  $values = [ordered]@{}
-  foreach ($property in $state.PSObject.Properties) {
-    if ($setter.Parameters.ContainsKey($property.Name) -and $property.Name -ne 'Name') {
-      $values[$property.Name] = $property.Value
-    }
-  }
-  if ($values.Count -eq 0) { return $null }
-  return $values
-}
-
 function ConvertTo-NroSafeFileName {
   param([Parameter(Mandatory=$true)][string]$Value)
   return ($Value -replace '[^a-zA-Z0-9._-]', '_')
@@ -158,42 +67,32 @@ function Get-NroPublicIp {
 }
 
 function Test-NroWarpActive {
+  $cliStatus = ''
+  $cliConnected = $null
   $adapterMatch = $false
-  $processMatch = $false
-  $cliFound = $false
-  $cliActive = $false
-  $cliStatus = 'Unavailable'
-  $statusSource = 'Adapter fallback'
-  try {
-    $adapterMatch = [bool](Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'WARP|Cloudflare' -and $_.Status -eq 'Up' })
-  } catch {}
-  try {
-    $processMatch = [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'warp|cloudflare' })
-  } catch {}
-  $warpCli = Get-Command 'warp-cli' -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($warpCli) {
-    $cliFound = $true
-    $statusSource = 'warp-cli status'
-    try {
-      $statusLines = @(& $warpCli.Source status 2>&1)
-      $cliStatus = ($statusLines | ForEach-Object { [string]$_ }) -join ' '
-      if ($LASTEXITCODE -ne 0) {
-        $cliStatus = "Command failed: $cliStatus"
-      } elseif ($cliStatus -match '(?i)\bconnected\b' -and $cliStatus -notmatch '(?i)\b(disconnected|connecting|disconnecting|reconnecting)\b') {
-        $cliActive = $true
-      }
-    } catch {
-      $cliStatus = "Command error: $($_.Exception.Message)"
-    }
+  $warpCli = Get-Command 'warp-cli' -ErrorAction SilentlyContinue
+  if (-not $warpCli) {
+    $defaultCli = Join-Path $env:ProgramFiles 'Cloudflare\Cloudflare WARP\warp-cli.exe'
+    if (Test-Path -LiteralPath $defaultCli) { $warpCli = Get-Command $defaultCli -ErrorAction SilentlyContinue }
   }
-  $appearsActive = if ($cliFound) { $cliActive } else { $adapterMatch }
+  if ($warpCli) {
+    try {
+      $cliStatus = ((& $warpCli.Source status 2>&1) | Out-String).Trim()
+      if ($cliStatus -match 'Disconnected') { $cliConnected = $false }
+      elseif ($cliStatus -match 'Connected') { $cliConnected = $true }
+    } catch {}
+  }
+  try {
+    $adapterMatch = [bool](Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { ($_.Name -match 'WARP|Cloudflare' -or $_.InterfaceDescription -match 'WARP|Cloudflare') -and $_.Status -eq 'Up' })
+  } catch {}
+  # warp-cli is authoritative when present; otherwise fall back to an Up WARP adapter.
+  # A running WARP process alone does not mean the tunnel is connected.
+  $active = if ($null -ne $cliConnected) { $cliConnected } else { $adapterMatch }
   [pscustomobject]@{
-    AppearsActive = $appearsActive
+    AppearsActive = $active
     AdapterDetected = $adapterMatch
-    ProcessDetected = $processMatch
-    WarpCliDetected = $cliFound
-    WarpCliStatus = $cliStatus
-    StatusSource = $statusSource
+    CliStatus = $cliStatus
+    Method = if ($null -ne $cliConnected) { 'warp-cli' } elseif ($warpCli) { 'adapter (warp-cli output not recognized)' } else { 'adapter' }
   }
 }
 
@@ -206,7 +105,7 @@ function Get-NroNetworkContext {
     try { $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop } catch {}
     try { $ipConfig = Get-NetIPConfiguration -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop } catch {}
     try {
-      $dns = Get-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop |
+      $dns = Get-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction Stop |
         Select-Object -ExpandProperty ServerAddresses
     } catch {}
   }
@@ -224,10 +123,7 @@ function Get-NroNetworkContext {
     PublicIp = Get-NroPublicIp
     WarpAppearsActive = $warp.AppearsActive
     WarpAdapterDetected = $warp.AdapterDetected
-    WarpProcessDetected = $warp.ProcessDetected
-    WarpCliDetected = $warp.WarpCliDetected
-    WarpCliStatus = $warp.WarpCliStatus
-    WarpStatusSource = $warp.StatusSource
+    WarpDetectionMethod = $warp.Method
   }
 }
 
@@ -315,7 +211,7 @@ function Get-NroDnsSummary {
   param([Parameter(Mandatory=$true)]$Rows)
   $groups = $Rows | Group-Object Provider, Server
   foreach ($group in $groups) {
-    $ok = $group.Group | Where-Object { $_.Status -eq 'OK' -and $_.Milliseconds -ne $null -and $_.Milliseconds -ne '' }
+    $ok = $group.Group | Where-Object { $_.Status -eq 'OK' -and $null -ne $_.Milliseconds -and $_.Milliseconds -ne '' }
     $failed = $group.Group.Count - $ok.Count
     if ($ok.Count -gt 0) {
       $stats = $ok | Measure-Object Milliseconds -Average -Minimum -Maximum
@@ -424,54 +320,124 @@ function ConvertTo-NroMarkdownTable {
   return ($lines -join [Environment]::NewLine)
 }
 
+function Get-NroConfig {
+  if ($script:NroConfigCache) { return $script:NroConfigCache }
+  $configDir = Join-Path $script:NroProjectRoot 'config'
+  $localPath = Join-Path $configDir 'targets.local.json'
+  $defaultPath = Join-Path $configDir 'targets.json'
+  # Use the personal override only if it exists and is not empty (Scoop creates empty persisted files).
+  $useLocal = (Test-Path -LiteralPath $localPath) -and ((Get-Item -LiteralPath $localPath).Length -gt 2)
+  $path = if ($useLocal) { $localPath } else { $defaultPath }
+  if (-not (Test-Path -LiteralPath $path)) {
+    throw "Target config not found: $defaultPath"
+  }
+  try {
+    $config = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+  } catch {
+    throw "Could not parse target config '$path': $($_.Exception.Message)"
+  }
+  if (-not $config.targets -or @($config.targets).Count -eq 0) {
+    throw "Target config '$path' has no targets."
+  }
+  $script:NroConfigPath = $path
+  $script:NroConfigCache = $config
+  return $config
+}
+
+function Get-NroPresets {
+  $path = Join-Path (Join-Path $script:NroProjectRoot 'config') 'presets.json'
+  if (-not (Test-Path -LiteralPath $path)) { return @() }
+  try {
+    $data = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+  } catch {
+    throw "Could not parse preset file '$path': $($_.Exception.Message)"
+  }
+  return @($data.presets)
+}
+
+function Get-NroSettingsPath {
+  return (Join-Path (Join-Path $script:NroProjectRoot 'config') 'settings.local.json')
+}
+
+function Get-NroSelectedPresetId {
+  $path = Get-NroSettingsPath
+  if (-not (Test-Path -LiteralPath $path)) { return '' }
+  try {
+    $settings = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+    return [string]$settings.Preset
+  } catch {
+    return ''
+  }
+}
+
+function Set-NroSelectedPresetId {
+  param([AllowEmptyString()][string]$PresetId)
+  $path = Get-NroSettingsPath
+  [ordered]@{ Preset = $PresetId } | ConvertTo-Json | Out-File -LiteralPath $path -Encoding UTF8
+}
+
+function Get-NroSelectedPreset {
+  $id = Get-NroSelectedPresetId
+  if ([string]::IsNullOrWhiteSpace($id)) { return $null }
+  return (Get-NroPresets | Where-Object { $_.Id -eq $id } | Select-Object -First 1)
+}
+
+function ConvertTo-NroTarget {
+  param($Item, [string]$DefaultGroup = 'Other')
+  $target = ([string]$Item.Target).Trim()
+  if ([string]::IsNullOrWhiteSpace($target)) { return }
+  $kind = [string]$Item.Kind
+  if ($kind -notin @('Hostname', 'IP')) {
+    $parsed = $null
+    $kind = if ([System.Net.IPAddress]::TryParse($target, [ref]$parsed)) { 'IP' } else { 'Hostname' }
+  }
+  [pscustomobject]@{
+    ServiceGroup = if ($Item.ServiceGroup) { [string]$Item.ServiceGroup } else { $DefaultGroup }
+    Service = if ($Item.Service) { [string]$Item.Service } else { $target }
+    Target = $target
+    Kind = $kind
+  }
+}
+
 function Get-NroServiceTargets {
-  param([string]$Preset = '')
   $config = Get-NroConfig
-  if ([string]::IsNullOrWhiteSpace($Preset)) { $Preset = Get-NroDefaultGamePreset }
-  $available = @($config.gamePresets.PSObject.Properties.Name)
-  if ($Preset -ne 'All' -and $Preset -notin $available) {
-    throw "Unknown game preset '$Preset'. Choose All or one of: $($available -join ', ')"
-  }
-  $targets = New-Object System.Collections.Generic.List[object]
-  foreach ($target in @($config.commonTargets)) {
-    $targets.Add([pscustomobject]@{
-      ServiceGroup = [string]$target.serviceGroup
-      Service = [string]$target.service
-      Target = [string]$target.target
-      Kind = [string]$target.kind
-    }) | Out-Null
-  }
-  $presetsToLoad = if ($Preset -eq 'All') { $available } else { @($Preset) }
-  foreach ($presetName in $presetsToLoad) {
-    $preset = $config.gamePresets.PSObject.Properties[$presetName].Value
-    foreach ($target in @($preset)) {
-      $targets.Add([pscustomobject]@{
-        ServiceGroup = [string]$target.serviceGroup
-        Service = [string]$target.service
-        Target = [string]$target.target
-        Kind = [string]$target.kind
-      }) | Out-Null
+  $base = @(foreach ($t in @($config.targets)) { ConvertTo-NroTarget -Item $t })
+  $preset = Get-NroSelectedPreset
+  if (-not $preset) { return $base }
+
+  # A preset replaces the Gaming targets, but keeps Discord (voice chat matters for every game).
+  $kept = @($base | Where-Object { $_.ServiceGroup -ne 'Gaming' -or $_.Service -match 'Discord' })
+  $presetTargets = @(foreach ($t in @($preset.Targets)) { ConvertTo-NroTarget -Item $t -DefaultGroup 'Gaming' })
+  return @($presetTargets + $kept)
+}
+
+function Get-NroDnsResolvers {
+  $config = Get-NroConfig
+  foreach ($r in @($config.dnsResolvers)) {
+    if ([string]::IsNullOrWhiteSpace([string]$r.Server)) { continue }
+    [pscustomobject]@{
+      Provider = if ($r.Provider) { [string]$r.Provider } else { [string]$r.Server }
+      Server = ([string]$r.Server).Trim()
     }
   }
-  return @($targets | Group-Object ServiceGroup, Service, Target, Kind | ForEach-Object { $_.Group[0] })
 }
 
 function Get-NroServiceTargetInfo {
-  param([Parameter(Mandatory=$true)][string]$Target)
+  param([Parameter(Mandatory=$true)][AllowEmptyString()][string]$Target)
   $normalized = $Target.Trim().ToLowerInvariant()
   $match = Get-NroServiceTargets | Where-Object { $_.Target.ToLowerInvariant() -eq $normalized } | Select-Object -First 1
   if ($match) { return $match }
 
-  if ($normalized -match 'pvp\.net|riot|valorant|discord|steampowered|steamcommunity|epicgames') {
+  if ($normalized -match 'pvp\.net|riot|valorant|discord|steamserver|faceit|battle\.net|blizzard|ea\.com') {
     return [pscustomobject]@{ ServiceGroup = 'Gaming'; Service = 'Inferred gaming route'; Target = $Target; Kind = 'Unknown' }
   }
-  if ($normalized -match 'youtube|twitch') {
+  if ($normalized -match 'youtube|twitch|netflix') {
     return [pscustomobject]@{ ServiceGroup = 'Streaming'; Service = 'Inferred streaming route'; Target = $Target; Kind = 'Unknown' }
   }
   if ($normalized -match 'steam|epic') {
     return [pscustomobject]@{ ServiceGroup = 'Downloads/CDN'; Service = 'Inferred download/CDN route'; Target = $Target; Kind = 'Unknown' }
   }
-  if ($normalized -match 'google|cloudflare|1\.1\.1\.1|1\.0\.0\.1|8\.8\.8\.8') {
+  if ($normalized -match 'google|cloudflare') {
     return [pscustomobject]@{ ServiceGroup = 'General'; Service = 'Inferred general route'; Target = $Target; Kind = 'Unknown' }
   }
   return [pscustomobject]@{ ServiceGroup = 'Other'; Service = 'Other'; Target = $Target; Kind = 'Unknown' }
@@ -508,7 +474,7 @@ function Get-NroComparisonSummary {
     [Parameter(Mandatory=$true)]$Rows,
     [string]$OverlayName = 'overlay'
   )
-  $validRows = @($Rows | Where-Object { $_.AvgDeltaMs -ne $null -and $_.AvgDeltaMs -ne '' })
+  $validRows = @($Rows | Where-Object { $null -ne $_.AvgDeltaMs -and $_.AvgDeltaMs -ne '' })
   $helped = @($validRows | Where-Object { [double]$_.AvgDeltaMs -le -5 }).Count
   $hurt = @($validRows | Where-Object { [double]$_.AvgDeltaMs -ge 5 }).Count
   $neutral = $validRows.Count - $helped - $hurt
@@ -557,4 +523,131 @@ function Get-NroServiceGroupComparison {
       Verdict = $summary.Verdict
     }
   }
+}
+
+function Test-NroIsAdmin {
+  try {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  } catch {
+    return $false
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Change journal
+# Every script that changes a setting records the exact "before" state here
+# BEFORE applying the change. Undo-NetRouteChanges.ps1 reads these records and
+# restores them. Records live in results\changes\ (git-ignored).
+# ---------------------------------------------------------------------------
+
+function Get-NroChangesRoot {
+  $root = Join-Path $script:NroResultsRoot 'changes'
+  New-Item -ItemType Directory -Path $root -Force | Out-Null
+  return $root
+}
+
+function New-NroChangeRecord {
+  param(
+    [Parameter(Mandatory=$true)][ValidateSet('DnsServers','AdapterPowerManagement','AdapterAdvancedProperty')][string]$Type,
+    [Parameter(Mandatory=$true)][string]$AdapterName,
+    [Parameter(Mandatory=$true)][string]$Description,
+    [Parameter(Mandatory=$true)]$Before,
+    $After = $null
+  )
+  $id = (Get-Date -Format 'yyyyMMdd_HHmmss_fff') + '_' + $Type
+  $record = [ordered]@{
+    Id = $id
+    Type = $Type
+    AdapterName = $AdapterName
+    Description = $Description
+    CreatedAt = (Get-Date).ToString('s')
+    Before = $Before
+    After = $After
+    Status = 'Pending'
+    UndoneAt = $null
+  }
+  $path = Join-Path (Get-NroChangesRoot) "$id.json"
+  $record | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $path -Encoding UTF8
+  return $path
+}
+
+function Set-NroChangeRecordStatus {
+  param(
+    [Parameter(Mandatory=$true)][string]$Path,
+    [Parameter(Mandatory=$true)][ValidateSet('Applied','Failed','Cancelled','Undone','UndoFailed')][string]$Status,
+    $After = $null
+  )
+  $record = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+  $record.Status = $Status
+  if ($null -ne $After) { $record.After = $After }
+  if ($Status -eq 'Undone') { $record.UndoneAt = (Get-Date).ToString('s') }
+  $record | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $Path -Encoding UTF8
+}
+
+function Get-NroChangeRecords {
+  $root = Get-NroChangesRoot
+  foreach ($file in (Get-ChildItem -LiteralPath $root -Filter '*.json' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+    try {
+      $record = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+      $record | Add-Member -NotePropertyName Path -NotePropertyValue $file.FullName -Force
+      $record
+    } catch {}
+  }
+}
+
+function Get-NroPlainSummary {
+  <#
+    Turns decision.json into short plain-English findings for people who don't
+    want to read tables. Pure function: no I/O.
+  #>
+  param([Parameter(Mandatory=$true)]$Decision)
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  $fmt = { param($v) if ($null -eq $v -or [string]$v -eq '') { '?' } else { ([double]$v).ToString('0.#', $inv) } }
+  $lines = New-Object System.Collections.Generic.List[string]
+
+  if ($Decision.LocalLooksClean) {
+    $lines.Add("Your PC and router look fine: $(& $fmt $Decision.GatewayAvgMs) ms to the router, $(& $fmt $Decision.GatewayLossPercent)% loss.") | Out-Null
+  } elseif ($Decision.LocalNeedsAttention) {
+    $lines.Add("Your home network needs attention: $(& $fmt $Decision.GatewayAvgMs) ms to the router, $(& $fmt $Decision.GatewayLossPercent)% loss, $(& $fmt $Decision.GatewayJitterMs) ms jitter. A healthy wired connection is about 1 ms with 0% loss.") | Out-Null
+  } elseif ($null -ne $Decision.GatewayAvgMs) {
+    $lines.Add("Your router answers in $(& $fmt $Decision.GatewayAvgMs) ms. Not bad, not perfect - Wi-Fi often looks like this.") | Out-Null
+  }
+
+  $rotation = @($Decision.HighRotationServices | Where-Object { $_ })
+  if ($Decision.RoutingBottleneck) {
+    if ($rotation.Count -gt 0) {
+      $lines.Add("Some services are routed badly outside your home. Same service, different route, very different ping: $($rotation[0]).") | Out-Null
+    } else {
+      $lines.Add('Some routes outside your home have big ping spikes compared with the best route.') | Out-Null
+    }
+  } elseif ($Decision.Runs.Route) {
+    $lines.Add('Routes to the tested services look consistent.') | Out-Null
+  }
+
+  if ($Decision.DnsMatters) {
+    $lines.Add("$($Decision.BestDnsProvider) DNS answered faster ($(& $fmt $Decision.BestDnsAvgMs) ms vs $(& $fmt $Decision.CurrentDnsAvgMs) ms for your current DNS). That speeds up logins and page loads, not in-match ping.") | Out-Null
+  } elseif ($null -ne $Decision.CurrentDnsAvgMs) {
+    $lines.Add("Your current DNS is fine ($(& $fmt $Decision.CurrentDnsAvgMs) ms).") | Out-Null
+  }
+
+  if ($Decision.WarpTested) {
+    $delta = $Decision.GamingWarpAvgDeltaMs
+    if ($null -ne $delta -and [double]$delta -le -5) {
+      $lines.Add("Cloudflare WARP made gaming routes $(& $fmt ([Math]::Abs([double]$delta))) ms faster on average.") | Out-Null
+    } elseif ($null -ne $delta -and [double]$delta -ge 5) {
+      $lines.Add("Cloudflare WARP made gaming routes $(& $fmt $delta) ms slower on average. Keep it off for gaming.") | Out-Null
+    } else {
+      $lines.Add('Cloudflare WARP made no real difference for gaming.') | Out-Null
+    }
+  } else {
+    $lines.Add('WARP was not tested. If routes look bad, try the WARP comparison - it is free.') | Out-Null
+  }
+
+  if ($Decision.WireGuardTested) {
+    if ($Decision.WireGuardHelped) { $lines.Add('Your WireGuard VPS route beat your ISP route for at least one group.') | Out-Null }
+    else { $lines.Add('Your WireGuard VPS route did not beat your ISP route.') | Out-Null }
+  }
+  return $lines.ToArray()
 }

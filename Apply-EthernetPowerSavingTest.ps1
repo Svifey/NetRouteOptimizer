@@ -5,16 +5,10 @@ param()
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
-function Test-NroIsAdmin {
-  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-  $principal = New-Object Security.Principal.WindowsPrincipal($identity)
-  return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
 if (-not (Test-NroIsAdmin)) {
   Write-Host 'This script must be run from an elevated PowerShell window.'
   Write-Host 'It changes only Green Ethernet and Power Saving Mode on the active adapter.'
-  Write-Host 'No MTU, IPv6, DNS, registry, firewall, Defender, Vanguard, or Speed & Duplex changes are made.'
+  Write-Host 'Both values are recorded first and can be restored with Undo-NetRouteChanges.ps1.'
   exit 1
 }
 
@@ -59,26 +53,6 @@ if ($answer -ne 'YES') {
   exit 0
 }
 
-$restoreProperties = @($before | Where-Object { $_.DisplayName -match 'Green Ethernet|Power Saving Mode|Energy Efficient|EEE' } | ForEach-Object {
-  [pscustomobject]@{
-    DisplayName = [string]$_.DisplayName
-    RegistryKeyword = [string]$_.RegistryKeyword
-    DisplayValue = [string]$_.DisplayValue
-  }
-})
-if ($restoreProperties.Count -eq 0) {
-  Write-Host 'No matching adapter properties were found; there is nothing to change.'
-  exit 0
-}
-$restoreRecord = [ordered]@{
-  Type = 'AdvancedAdapterProperties'
-  CapturedAt = (Get-Date).ToString('o')
-  Adapter = Get-NroAdapterIdentity -Adapter $adapter
-  Properties = $restoreProperties
-}
-$restoreManifest = Save-NroRestoreRecord -RunRoot $runRoot -Record $restoreRecord
-Write-Host "Restore snapshot saved: $restoreManifest"
-
 $results = New-Object System.Collections.Generic.List[object]
 foreach ($setting in @('Green Ethernet', 'Power Saving Mode')) {
   $prop = Get-NetAdapterAdvancedProperty -Name $adapter.Name -DisplayName $setting -ErrorAction SilentlyContinue
@@ -87,9 +61,18 @@ foreach ($setting in @('Green Ethernet', 'Power Saving Mode')) {
     continue
   }
 
+  if ([string]$prop.DisplayValue -eq 'Disabled') {
+    $results.Add([pscustomobject]@{ Setting = $setting; Before = 'Disabled'; After = 'Disabled'; Result = 'Already disabled'; Error = '' }) | Out-Null
+    continue
+  }
+
+  $recordPath = New-NroChangeRecord -Type 'AdapterAdvancedProperty' -AdapterName $adapter.Name `
+    -Description "Set '$setting' to Disabled on $($adapter.Name)" `
+    -Before ([ordered]@{ DisplayName = $setting; DisplayValue = [string]$prop.DisplayValue })
   try {
     Set-NetAdapterAdvancedProperty -Name $adapter.Name -DisplayName $setting -DisplayValue 'Disabled' -NoRestart -ErrorAction Stop
     $after = Get-NetAdapterAdvancedProperty -Name $adapter.Name -DisplayName $setting -ErrorAction SilentlyContinue
+    Set-NroChangeRecordStatus -Path $recordPath -Status 'Applied' -After ([ordered]@{ DisplayName = $setting; DisplayValue = 'Disabled' })
     $results.Add([pscustomobject]@{
       Setting = $setting
       Before = $prop.DisplayValue
@@ -98,6 +81,7 @@ foreach ($setting in @('Green Ethernet', 'Power Saving Mode')) {
       Error = ''
     }) | Out-Null
   } catch {
+    Set-NroChangeRecordStatus -Path $recordPath -Status 'Failed'
     $results.Add([pscustomobject]@{
       Setting = $setting
       Before = $prop.DisplayValue
@@ -117,3 +101,4 @@ $results | Format-Table -AutoSize
 Write-Host ''
 Write-Host "Saved logs: $runRoot"
 Write-Host 'Now retest with: .\Run-NoTunnelPingAudit.ps1'
+Write-Host 'To revert: .\Undo-NetRouteChanges.ps1'

@@ -1,5 +1,7 @@
 param(
-  [string]$OutputName = 'NET_ROUTE_REPORT.md'
+  [string]$OutputName = 'NET_ROUTE_REPORT.md',
+  # Ignore test runs older than this many hours (0 = use the latest run of each kind, however old).
+  [int]$MaxAgeHours = 0
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -9,7 +11,9 @@ $ProgressPreference = 'SilentlyContinue'
 
 function Get-LatestRun {
   param([string]$Prefix)
+  $cutoff = if ($MaxAgeHours -gt 0) { (Get-Date).AddHours(-$MaxAgeHours) } else { [datetime]::MinValue }
   Get-ChildItem -LiteralPath $script:NroResultsRoot -Directory -Filter "$Prefix`_*" -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -ge $cutoff } |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1
 }
@@ -113,7 +117,7 @@ function Get-ServiceRouteSummary {
   param($Rows)
   $withGroups = Get-RouteRowsWithGroups -Rows $Rows
   foreach ($group in ($withGroups | Group-Object ServiceGroup)) {
-    $ok = @($group.Group | Where-Object { $_.AvgMs -ne $null -and $_.AvgMs -ne '' })
+    $ok = @($group.Group | Where-Object { $null -ne $_.AvgMs -and $_.AvgMs -ne '' })
     if ($ok.Count -eq 0) { continue }
     $avgStats = $ok | Measure-Object AvgMs -Average
     $maxStats = $ok | Measure-Object MaxMs -Maximum
@@ -282,7 +286,7 @@ $lines.Add('## Best Setup By Use') | Out-Null
 $lines.Add('') | Out-Null
 $lines.Add("| Use case | Best current setup |") | Out-Null
 $lines.Add("| --- | --- |") | Out-Null
-$lines.Add("| Gaming: Riot/Valorant, Discord voice | $bestGaming |") | Out-Null
+$lines.Add("| Gaming | $bestGaming |") | Out-Null
 $lines.Add("| General browsing: Google, Cloudflare | $bestGeneral |") | Out-Null
 $lines.Add("| Streaming: YouTube, Twitch | $bestStreaming |") | Out-Null
 $lines.Add("| Downloads/CDN: Steam, Epic checks | $bestDownload |") | Out-Null
@@ -305,7 +309,6 @@ if ($baselineContext) {
   $lines.Add("- Default gateway: $($baselineContext.DefaultGateway)") | Out-Null
   $lines.Add("- DNS servers: $($baselineContext.DnsServers)") | Out-Null
   $lines.Add("- WARP appeared active during baseline: $($baselineContext.WarpAppearsActive)") | Out-Null
-  if ($baselineContext.WarpStatusSource) { $lines.Add("- WARP status source: $($baselineContext.WarpStatusSource)") | Out-Null }
 }
 if ($gatewayPing) {
   $lines.Add("- Gateway ping: avg $($gatewayPing.AvgMs) ms, max $($gatewayPing.MaxMs) ms, loss $($gatewayPing.LossPercent)%, jitter $($gatewayPing.JitterMs) ms.") | Out-Null
@@ -424,8 +427,8 @@ $lines.Add('- WARP: use it only if the WARP comparison improves the service grou
 $lines.Add('- WireGuard VPS: worth trying when WARP is mixed or bad but route tests show large differences between similar service/CDN IPs. Test cheap nearby locations first: Frankfurt, Amsterdam, Paris, Milan, London, or another low-latency peering hub.') | Out-Null
 $lines.Add('- DNS: useful for lookup speed and sometimes CDN edge choice, but it is not an ExitLag replacement.') | Out-Null
 $lines.Add('- SQM/QoS: use router-level SQM/QoS only if ping spikes under upload/download load. The toolkit does not start heavy downloads automatically.') | Out-Null
-$lines.Add('- Mostly outside your house: likely when gateway ping is clean but Riot/Cloudflare or CDN routes have large spread, high max spikes, or route rotation.') | Out-Null
-$lines.Add('- Do not touch: hosts file, IPv6, MTU, registry networking tweaks, firewall, Defender, Riot Vanguard, or random optimizer tools.') | Out-Null
+$lines.Add('- Mostly outside your house: likely when gateway ping is clean but game, Cloudflare or CDN routes have large spread, high max spikes, or route rotation.') | Out-Null
+$lines.Add('- Do not touch: hosts file, IPv6, MTU, registry networking tweaks, firewall, Defender, anti-cheat services, or random optimizer tools.') | Out-Null
 $lines.Add('') | Out-Null
 $lines.Add('## Optional ISP Evidence') | Out-Null
 $lines.Add('') | Out-Null
@@ -434,6 +437,40 @@ $lines.Add('ISP escalation is not the main path for this project. `ISP_MESSAGE_T
 $reportPath = Join-Path $runRoot $OutputName
 ($lines -join [Environment]::NewLine) | Out-File -LiteralPath $reportPath -Encoding UTF8 -Width 260
 Copy-Item -LiteralPath $reportPath -Destination (Join-Path $script:NroResultsRoot 'LATEST_NET_ROUTE_REPORT.md') -Force
+
+$decision = [ordered]@{
+  GeneratedAt = (Get-Date).ToString('s')
+  FinalAnswer = $finalAnswer
+  FinalReason = $finalReason
+  LocalLooksClean = [bool]$localLooksClean
+  LocalNeedsAttention = [bool]$localNeedsAttention
+  RoutingBottleneck = [bool]$routingBottleneck
+  DnsMatters = [bool]$dnsMatters
+  WarpTested = ($warpGroups.Count -gt 0)
+  WarpHelped = [bool]$warpHelped
+  WarpHurt = [bool]$warpHurt
+  GamingWarpAvgDeltaMs = if ($gamingWarp) { ConvertTo-NroDoubleOrNull $gamingWarp.AverageDeltaMs } else { $null }
+  WireGuardTested = ($wireguardGroups.Count -gt 0)
+  WireGuardHelped = [bool]$wireguardHelped
+  GatewayAvgMs = $gatewayAvg
+  GatewayLossPercent = $gatewayLoss
+  GatewayJitterMs = $gatewayJitter
+  BestDnsProvider = if ($bestDns) { $bestDns.Provider } else { '' }
+  BestDnsAvgMs = if ($bestDns) { ConvertTo-NroDoubleOrNull $bestDns.AvgMs } else { $null }
+  CurrentDnsAvgMs = if ($bestCurrentDns) { ConvertTo-NroDoubleOrNull $bestCurrentDns.AvgMs } else { $null }
+  HighRotationServices = @($routeRotation | Where-Object { $_.RouteRotationRisk -eq 'High' } | ForEach-Object { "$($_.Service) ($($_.Hostname)): $($_.BestAvgMs)-$($_.WorstAvgMs) ms" })
+  BestSetup = [ordered]@{ Gaming = $bestGaming; General = $bestGeneral; Streaming = $bestStreaming; Downloads = $bestDownload }
+  Runs = [ordered]@{
+    Baseline = if ($baselineRun) { $baselineRun.Name } else { '' }
+    Dns = if ($dnsRun) { $dnsRun.Name } else { '' }
+    Route = if ($routeRun) { $routeRun.Name } else { '' }
+    Warp = if ($warpRun) { $warpRun.Name } else { '' }
+    WireGuard = if ($wireguardRun) { $wireguardRun.Name } else { '' }
+    NoTunnel = if ($noTunnelRun) { $noTunnelRun.Name } else { '' }
+  }
+}
+Save-NroJson -Data $decision -Path (Join-Path $runRoot 'decision.json')
+Copy-Item -LiteralPath (Join-Path $runRoot 'decision.json') -Destination (Join-Path $script:NroResultsRoot 'LATEST_DECISION.json') -Force
 
 Write-Host "Generated report: $reportPath"
 Write-Host "Final answer: $finalAnswer"

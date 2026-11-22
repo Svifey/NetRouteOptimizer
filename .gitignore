@@ -1,19 +1,14 @@
-# Per-run network data may contain local/public IPs, gateways, DNS, and traceroutes
+# Test results contain your local IP, gateway, public IP and traceroutes. Never commit them.
 results/
-**/results/
-
-# Generated exports and archives
 *.zip
-*.7z
-*.rar
+GAMING_CHECKLIST.md
 
-# Windows filesystem leftovers
-$RECYCLE.BIN/
+# Personal target overrides
+config/targets.local.json
+config/settings.local.json
+
+# OS / editor junk
 *.lnk
 Thumbs.db
-Desktop.ini
-
-# PowerShell/editor temporary files
-*.tmp
-*.bak
-*.swp
+desktop.ini
+.vscode/

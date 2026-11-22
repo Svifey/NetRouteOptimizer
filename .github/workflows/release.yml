@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check version matches tag
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          $line = Select-String -Path NetRouteCommon.ps1 -Pattern "NroVersion = '([^']+)'" | Select-Object -First 1
+          $version = $line.Matches[0].Groups[1].Value
+          if ($version -ne $tag) { throw "Tag v$tag does not match NroVersion $version in NetRouteCommon.ps1" }
+
+      - name: Build zip
+        shell: pwsh
+        run: |
+          $name = 'NetRouteOptimizer'
+          $stage = Join-Path $env:RUNNER_TEMP $name
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          $include = @('*.ps1', '*.psd1', 'README.md', 'CHANGELOG.md', 'LICENSE', 'config', 'docs', 'optional-wireguard-vps')
+          foreach ($item in $include) { Copy-Item -Path $item -Destination $stage -Recurse }
+          Remove-Item -LiteralPath (Join-Path $stage 'PSScriptAnalyzerSettings.psd1') -ErrorAction SilentlyContinue
+          Get-ChildItem (Join-Path $stage 'config') -Filter '*.local.json' | Remove-Item
+          $zip = Join-Path $env:RUNNER_TEMP "$name-${{ github.ref_name }}.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "ZIP=$zip" >> $env:GITHUB_ENV
+          "HASH=$hash" >> $env:GITHUB_ENV
+          Write-Host "SHA256: $hash"
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "SHA256 of the zip: ``$env:HASH``"
+          gh release create '${{ github.ref_name }}' $env:ZIP --title 'NetRouteOptimizer ${{ github.ref_name }}' --notes "$notes" --verify-tag
+
+      - name: Update Scoop manifest on main
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          git fetch origin main
+          git checkout main
+          $path = 'scoop/netrouteoptimizer.json'
+          $m = Get-Content $path -Raw | ConvertFrom-Json
+          $m.version = $version
+          $m.url = "https://github.com/${{ github.repository }}/releases/download/v$version/NetRouteOptimizer-v$version.zip"
+          $m.hash = $env:HASH
+          $m.homepage = "https://github.com/${{ github.repository }}"
+          $m.checkver.github = "https://github.com/${{ github.repository }}"
+          $m.autoupdate.url = "https://github.com/${{ github.repository }}/releases/download/v`$version/NetRouteOptimizer-v`$version.zip"
+          $m | ConvertTo-Json -Depth 6 | Set-Content $path -Encoding utf8
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add $path
+          git commit -m "Scoop manifest: v$version" || Write-Host 'No manifest change.'
+          git push origin main

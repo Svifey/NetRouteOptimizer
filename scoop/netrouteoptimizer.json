@@ -1,0 +1,28 @@
+{
+  "version": "1.1.0",
+  "description": "Find out why your ping is bad before you pay to fix it: measures local network, DNS, routes and WARP on Windows.",
+  "homepage": "https://github.com/Svifey/NetRouteOptimizer",
+  "license": "MIT",
+  "url": "https://github.com/Svifey/NetRouteOptimizer/releases/download/v1.1.0/NetRouteOptimizer-v1.1.0.zip",
+  "hash": "filled-in-automatically-by-the-release-workflow",
+  "extract_dir": "NetRouteOptimizer",
+  "bin": [
+    [ "Start-NetRouteOptimizer.ps1", "netrouteoptimizer" ],
+    [ "Run-Diagnose.ps1", "nro-diagnose" ]
+  ],
+  "persist": [
+    "results",
+    "config\\settings.local.json",
+    "config\\targets.local.json"
+  ],
+  "notes": [
+    "Run 'netrouteoptimizer' for the menu, or 'nro-diagnose' for the one-click check.",
+    "Results are kept in $persist_dir\\results between updates."
+  ],
+  "checkver": {
+    "github": "https://github.com/Svifey/NetRouteOptimizer"
+  },
+  "autoupdate": {
+    "url": "https://github.com/Svifey/NetRouteOptimizer/releases/download/v$version/NetRouteOptimizer-v$version.zip"
+  }
+}

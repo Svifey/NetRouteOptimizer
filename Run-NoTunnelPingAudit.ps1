@@ -1,8 +1,7 @@
 param(
   [int]$PingCount = 30,
   [int]$LoadedPingCount = 30,
-  [int]$DnsAttempts = 4,
-  [string]$Preset = ''
+  [int]$DnsAttempts = 4
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -227,8 +226,25 @@ function Invoke-NoTunnelQuickDnsCheck {
     $currentServers = @($Context.DnsServers -split ',\s*' | Where-Object { $_ })
   }
 
-  $resolvers = Get-NroDnsResolvers -CurrentServers $currentServers
-  $names = @('google.com','cloudflare.com') + @((Get-NroServiceTargets -Preset $script:NroPreset | Where-Object { $_.Kind -eq 'Hostname' } | Select-Object -ExpandProperty Target -Unique))
+  $resolverItems = New-Object System.Collections.Generic.List[object]
+  $index = 1
+  foreach ($server in $currentServers) {
+    $resolverItems.Add([pscustomobject]@{ Provider = "Current DNS $index"; Server = $server }) | Out-Null
+    $index++
+  }
+  foreach ($item in @(
+    @{ Provider = 'Cloudflare'; Server = '1.1.1.1' },
+    @{ Provider = 'Google'; Server = '8.8.8.8' },
+    @{ Provider = 'Quad9'; Server = '9.9.9.9' }
+  )) {
+    $resolverItems.Add([pscustomobject]$item) | Out-Null
+  }
+
+  $resolvers = $resolverItems | Group-Object Server | ForEach-Object {
+    [pscustomobject]@{ Provider = (($_.Group | Select-Object -ExpandProperty Provider) -join ' / '); Server = $_.Name }
+  }
+
+  $names = @(@('google.com','cloudflare.com') + @(Get-NroServiceTargets | Where-Object { $_.Kind -eq 'Hostname' -and $_.ServiceGroup -eq 'Gaming' } | Select-Object -First 2 -ExpandProperty Target)) | Select-Object -Unique
   foreach ($resolver in $resolvers) {
     foreach ($name in $names) {
       Invoke-NroDnsTiming -Name $name -Server $resolver.Server -Attempts $Attempts -Provider $resolver.Provider
@@ -242,7 +258,6 @@ Start-Transcript -Path (Join-Path $logRoot 'transcript.txt') -Force | Out-Null
 
 Write-Host "No-tunnel ping audit folder: $runRoot"
 
-$script:NroPreset = $Preset
 $context = Get-NroNetworkContext
 Save-NroJson -Data $context -Path (Join-Path $runRoot 'network_context.json')
 ($context | Format-List | Out-String -Width 220).TrimEnd() |
@@ -266,9 +281,6 @@ foreach ($target in @(
   [pscustomobject]@{ ServiceGroup = 'General'; Service = 'Cloudflare'; Target = 'cloudflare.com' }
 )) {
   $idleTargets.Add($target) | Out-Null
-}
-foreach ($target in (Get-NroServiceTargets -Preset $Preset | Where-Object ServiceGroup -eq 'Gaming')) {
-  $idleTargets.Add([pscustomobject]@{ ServiceGroup = $target.ServiceGroup; Service = $target.Service; Target = $target.Target }) | Out-Null
 }
 $idleTargets = $idleTargets | Sort-Object Target -Unique
 
@@ -298,9 +310,9 @@ if ($loadAnswer -notmatch '^(?i:skip)$') {
       $avgIncrease = if ($null -ne $idleAvg -and $null -ne $loadedAvg) { [Math]::Round($loadedAvg - $idleAvg, 2) } else { $null }
       $maxIncrease = if ($null -ne $idleMax -and $null -ne $loadedMax) { [Math]::Round($loadedMax - $idleMax, 2) } else { $null }
       $risk = 'Low'
-      if (($avgIncrease -ne $null -and $avgIncrease -ge 30) -or ($maxIncrease -ne $null -and $maxIncrease -ge 75) -or ([double]$loaded.LossPercent -gt [double]$idle.LossPercent)) {
+      if (($null -ne $avgIncrease -and $avgIncrease -ge 30) -or ($null -ne $maxIncrease -and $maxIncrease -ge 75) -or ([double]$loaded.LossPercent -gt [double]$idle.LossPercent)) {
         $risk = 'Likely bufferbloat'
-      } elseif (($avgIncrease -ne $null -and $avgIncrease -ge 15) -or ($maxIncrease -ne $null -and $maxIncrease -ge 40)) {
+      } elseif (($null -ne $avgIncrease -and $avgIncrease -ge 15) -or ($null -ne $maxIncrease -and $maxIncrease -ge 40)) {
         $risk = 'Possible bufferbloat'
       }
       [pscustomobject]@{

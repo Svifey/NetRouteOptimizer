@@ -1,6 +1,5 @@
 param(
-  [int]$Attempts = 7,
-  [string]$Preset = ''
+  [int]$Attempts = 7
 )
 
 . "$PSScriptRoot\NetRouteCommon.ps1"
@@ -22,12 +21,24 @@ if (-not [string]::IsNullOrWhiteSpace($context.DnsServers)) {
   $currentServers = @($context.DnsServers -split ',\s*' | Where-Object { $_ })
 }
 
-$resolvers = Get-NroDnsResolvers -CurrentServers $currentServers
+$resolverItems = New-Object System.Collections.Generic.List[object]
+$index = 1
+foreach ($server in $currentServers) {
+  $resolverItems.Add([pscustomobject]@{ Provider = "Current DNS $index"; Server = $server }) | Out-Null
+  $index++
+}
+foreach ($item in (Get-NroDnsResolvers)) {
+  $resolverItems.Add($item) | Out-Null
+}
 
-$namesToTest = @(
-  (Get-NroServiceTargets -Preset $Preset | Where-Object Kind -eq 'Hostname' | Select-Object -ExpandProperty Target)
-  'valorant.com'
-) | Select-Object -Unique
+$resolvers = $resolverItems |
+  Group-Object Server |
+  ForEach-Object {
+    $names = ($_.Group | Select-Object -ExpandProperty Provider) -join ' / '
+    [pscustomobject]@{ Provider = $names; Server = $_.Name }
+  }
+
+$namesToTest = @(Get-NroServiceTargets | Where-Object Kind -eq 'Hostname' | Select-Object -ExpandProperty Target) | Select-Object -Unique
 
 Write-Host 'Running DNS resolver benchmark.'
 $rawRows = foreach ($resolver in $resolvers) {

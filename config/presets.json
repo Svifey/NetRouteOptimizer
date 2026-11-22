@@ -1,0 +1,95 @@
+{
+  "_comment": "Game/region presets. Choosing one replaces the Gaming targets from targets.json (Discord is kept). Only add targets with a source you can point to. Many game match servers do not answer ping; these targets are the closest measurable endpoints.",
+  "presets": [
+    {
+      "Id": "valorant-eu", "Game": "Valorant", "Region": "Europe",
+      "Source": "Riot client endpoints for the EU shard (glz/pd/shared). These are front-door API hosts, not the match server itself.",
+      "Targets": [
+        { "Service": "Valorant EU (glz)", "Target": "glz-eu-1.eu.a.pvp.net" },
+        { "Service": "Valorant EU (pd)", "Target": "pd.eu.a.pvp.net" },
+        { "Service": "Valorant EU (shared)", "Target": "shared.eu.a.pvp.net" }
+      ]
+    },
+    {
+      "Id": "valorant-na", "Game": "Valorant", "Region": "North America",
+      "Source": "Riot client endpoints for the NA shard (glz/pd/shared).",
+      "Targets": [
+        { "Service": "Valorant NA (glz)", "Target": "glz-na-1.na.a.pvp.net" },
+        { "Service": "Valorant NA (pd)", "Target": "pd.na.a.pvp.net" },
+        { "Service": "Valorant NA (shared)", "Target": "shared.na.a.pvp.net" }
+      ]
+    },
+    {
+      "Id": "valorant-ap", "Game": "Valorant", "Region": "Asia-Pacific",
+      "Source": "Riot client endpoints for the AP shard (glz/pd/shared).",
+      "Targets": [
+        { "Service": "Valorant AP (glz)", "Target": "glz-ap-1.ap.a.pvp.net" },
+        { "Service": "Valorant AP (pd)", "Target": "pd.ap.a.pvp.net" },
+        { "Service": "Valorant AP (shared)", "Target": "shared.ap.a.pvp.net" }
+      ]
+    },
+    {
+      "Id": "valorant-kr", "Game": "Valorant", "Region": "Korea",
+      "Source": "Riot client endpoints for the KR shard (glz/pd/shared).",
+      "Targets": [
+        { "Service": "Valorant KR (glz)", "Target": "glz-kr-1.kr.a.pvp.net" },
+        { "Service": "Valorant KR (pd)", "Target": "pd.kr.a.pvp.net" },
+        { "Service": "Valorant KR (shared)", "Target": "shared.kr.a.pvp.net" }
+      ]
+    },
+    {
+      "Id": "league-euw", "Game": "League of Legends", "Region": "EU West",
+      "Source": "Long-standing Riot ping address for EUW (Amsterdam), widely published for ping tests.",
+      "Targets": [ { "Service": "League EUW", "Target": "104.160.141.3" } ]
+    },
+    {
+      "Id": "league-eune", "Game": "League of Legends", "Region": "EU Nordic & East",
+      "Source": "Long-standing Riot ping address for EUNE (Frankfurt), widely published for ping tests.",
+      "Targets": [ { "Service": "League EUNE", "Target": "104.160.142.3" } ]
+    },
+    {
+      "Id": "league-na", "Game": "League of Legends", "Region": "North America",
+      "Source": "Long-standing Riot ping address for NA (Chicago), widely published for ping tests.",
+      "Targets": [ { "Service": "League NA", "Target": "104.160.131.3" } ]
+    },
+    {
+      "Id": "league-oce", "Game": "League of Legends", "Region": "Oceania",
+      "Source": "Long-standing Riot ping address for OCE (Sydney), widely published for ping tests.",
+      "Targets": [ { "Service": "League OCE", "Target": "104.160.156.1" } ]
+    },
+    {
+      "Id": "fortnite-eu", "Game": "Fortnite", "Region": "Europe",
+      "Source": "Epic Games' official ping endpoint (Fortnite latency troubleshooting article).",
+      "Targets": [ { "Service": "Fortnite Europe", "Target": "ping-eu.ds.on.epicgames.com" } ]
+    },
+    {
+      "Id": "fortnite-na", "Game": "Fortnite", "Region": "North America",
+      "Source": "Epic Games' official ping endpoints for NA-East, NA-Central and NA-West.",
+      "Targets": [
+        { "Service": "Fortnite NA-East", "Target": "ping-nae.ds.on.epicgames.com" },
+        { "Service": "Fortnite NA-Central", "Target": "ping-nac.ds.on.epicgames.com" },
+        { "Service": "Fortnite NA-West", "Target": "ping-naw.ds.on.epicgames.com" }
+      ]
+    },
+    {
+      "Id": "fortnite-me", "Game": "Fortnite", "Region": "Middle East",
+      "Source": "Epic Games' official ping endpoint for the Middle East.",
+      "Targets": [ { "Service": "Fortnite Middle East", "Target": "ping-me.ds.on.epicgames.com" } ]
+    },
+    {
+      "Id": "fortnite-asia", "Game": "Fortnite", "Region": "Asia",
+      "Source": "Epic Games' official ping endpoint for Asia.",
+      "Targets": [ { "Service": "Fortnite Asia", "Target": "ping-asia.ds.on.epicgames.com" } ]
+    },
+    {
+      "Id": "fortnite-oce", "Game": "Fortnite", "Region": "Oceania",
+      "Source": "Epic Games' official ping endpoint for Oceania.",
+      "Targets": [ { "Service": "Fortnite Oceania", "Target": "ping-oce.ds.on.epicgames.com" } ]
+    },
+    {
+      "Id": "fortnite-br", "Game": "Fortnite", "Region": "Brazil",
+      "Source": "Epic Games' official ping endpoint for Brazil.",
+      "Targets": [ { "Service": "Fortnite Brazil", "Target": "ping-br.ds.on.epicgames.com" } ]
+    }
+  ]
+}
