@@ -1,0 +1,4 @@
+"ServiceGroup","Service","Hostname","UniqueIPs","IPs","BestAvgMs","WorstAvgMs","AvgSpreadMs","RouteRotationRisk"
+"Gaming","Fortnite Middle East","ping-me.ds.on.epicgames.com","2","192.0.2.31, 192.0.2.32","","","","Present"
+"Streaming","Twitch","twitch.tv","4","","43.88","49.3","5.42","Present"
+"Gaming","Discord","discord.com","2","","3.7","3.8","0.1","Present"

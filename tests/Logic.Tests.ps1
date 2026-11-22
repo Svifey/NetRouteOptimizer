@@ -180,3 +180,99 @@ Describe 'Report pipeline on sample data' {
     $share | Should -Match '\[current DNS\]'
   }
 }
+
+Describe 'Fast pinger' {
+  BeforeAll {
+    $source = Split-Path -Parent $PSScriptRoot
+    . (Join-Path $source 'NetRouteCommon.ps1')
+  }
+
+  It 'summarises reply times' {
+    $s = Get-NroPingStats -Times @(10, 12, 11, 30) -Sent 5
+    $s.Received | Should -Be 4
+    $s.LossPercent | Should -Be 20
+    $s.AvgMs | Should -Be 15.75
+    $s.MaxMs | Should -Be 30
+    $s.JitterMs | Should -Be 7.33
+  }
+
+  It 'stops early when a server never answers, then falls back to TCP' {
+    # Count calls ourselves: Assert-MockCalled can resolve to the Pester 3 that ships with Windows.
+    $script:pings = 0
+    Mock Send-NroIcmpEcho { $script:pings++; $null }
+    Mock Measure-NroTcpConnect { if ($Port -eq 443) { 20.0, 22.0, 21.0, 23.0, 24.0 } }
+    $r = Invoke-NroPingSummary -Target 'game.example' -Count 30
+    $script:pings | Should -Be 4
+    $r.Method | Should -Be 'TCP 443'
+    $r.AvgMs | Should -Be 22
+    $r.Status | Should -Match 'no ping reply'
+  }
+
+  It 'reports NoReply when neither ping nor TCP answers' {
+    Mock Send-NroIcmpEcho { $null }
+    Mock Measure-NroTcpConnect { }
+    $r = Invoke-NroPingSummary -Target 'silent.example' -Count 30
+    $r.Status | Should -Be 'NoReply'
+    $r.Method | Should -Be 'none'
+    $r.LossPercent | Should -Be 100
+    $r.AvgMs | Should -BeNullOrEmpty
+  }
+
+  It 'does not stop early once a server has answered' {
+    $script:n = 0
+    Mock Send-NroIcmpEcho { $script:n++; if ($script:n -le 2) { 5.0 } else { $null } }
+    $r = Invoke-NroPingSummary -Target 'flaky.example' -Count 8 -IntervalMs 0
+    $script:n | Should -Be 8
+    $r.Received | Should -Be 2
+    $r.LossPercent | Should -Be 75
+  }
+
+  It 'gives a readable error for an unknown hostname' {
+    Mock Send-NroIcmpEcho { throw (New-Object System.Management.Automation.MethodInvocationException 'outer', (New-Object System.Net.Sockets.SocketException 11001)) }
+    $r = Invoke-NroPingSummary -Target 'nope.invalid' -Count 5 -NoTcpFallback
+    $r.Status | Should -Match '^Error: '
+    $r.Status | Should -Not -Match 'outer'
+  }
+}
+
+Describe 'Report on a healthy connection (anonymised real run)' {
+  BeforeAll {
+    $source = Split-Path -Parent $PSScriptRoot
+    $work = Join-Path ([System.IO.Path]::GetTempPath()) ("nro_" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work | Out-Null
+    Copy-Item -Path (Join-Path $source '*.ps1') -Destination $work
+    Copy-Item -Path (Join-Path $source 'config') -Destination $work -Recurse
+    Copy-Item -Path (Join-Path $PSScriptRoot 'fixtures/healthy') -Destination (Join-Path $work 'results') -Recurse
+    & (Join-Path $work 'Generate-Report.ps1') *> $null
+    & (Join-Path $work 'New-NroHtmlReport.ps1') *> $null
+    . (Join-Path $work 'NetRouteCommon.ps1')
+    $decision = Get-Content -LiteralPath (Join-Path $work 'results/LATEST_DECISION.json') -Raw | ConvertFrom-Json
+    $summary = (@(Get-NroPlainSummary -Decision $decision) -join ' ')
+    $full = Get-Content -LiteralPath (Join-Path $work 'results/LATEST_REPORT.html') -Raw
+    $share = Get-Content -LiteralPath (Join-Path $work 'results/LATEST_REPORT_share.html') -Raw
+  }
+  AfterAll {
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  It 'does not raise a false routing alarm just because Twitch is farther than Steam' {
+    $decision.RoutingBottleneck | Should -Be $false
+    $summary | Should -Match 'Routes to the tested services look healthy'
+  }
+
+  It 'says "under 1 ms" instead of "0 ms" for the router' {
+    $summary | Should -Match 'under 1 ms to the router'
+    $full | Should -Match '&lt;1 ms'
+  }
+
+  It 'names servers that could not be measured instead of dropping them' {
+    @($decision.NoReplyTargets) -join ' ' | Should -Match 'Fortnite Middle East'
+    $summary | Should -Match 'Could not measure'
+    $full | Should -Match 'no reply to ping or TCP'
+  }
+
+  It 'labels the router as [router] even when it is also the DNS server' {
+    $share | Should -Match '\[router\]'
+    $share | Should -Not -Match '192\.168\.'
+  }
+}

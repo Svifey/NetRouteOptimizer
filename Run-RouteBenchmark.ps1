@@ -81,12 +81,25 @@ $pingRows = foreach ($target in $targets) {
     MaxMs = $ping.MaxMs
     JitterMs = $ping.JitterMs
     Status = $ping.Status
+    Method = $ping.Method
   }
 }
 Save-NroTable -Data $pingRows -CsvPath (Join-Path $runRoot 'route_ping_summary.csv') -TextPath (Join-Path $runRoot 'route_ping_summary.txt')
 
-Write-Host 'Running traceroutes.'
-foreach ($target in $targets) {
+# Traceroutes are slow, so only trace what helps an ISP ticket: the best and worst
+# answering route for each gaming hostname, plus any hostname with a big spread.
+# Routes that never answered are skipped (a trace to them runs the full hop count).
+$traceTargets = foreach ($group in ($pingRows | Where-Object { $null -ne $_.AvgMs } | Group-Object Hostname)) {
+  $sorted = @($group.Group | Sort-Object { [double]$_.AvgMs })
+  $spread = [double]$sorted[-1].AvgMs - [double]$sorted[0].AvgMs
+  if ($sorted[0].ServiceGroup -eq 'Gaming' -or $spread -ge 25) {
+    $sorted[0]
+    if ($sorted.Count -gt 1) { $sorted[-1] }
+  }
+}
+$traceTargets = @($traceTargets | Sort-Object IP -Unique)
+Write-Host "Running traceroutes ($($traceTargets.Count) routes)."
+foreach ($target in $traceTargets) {
   $safeHost = ConvertTo-NroSafeFileName -Value $target.Hostname
   $safeIp = ConvertTo-NroSafeFileName -Value $target.IP
   Invoke-NroTraceRoute -Target $target.IP -LogPath (Join-Path $logRoot "tracert_$safeHost`_$safeIp.txt") -MaxHops $TraceMaxHops

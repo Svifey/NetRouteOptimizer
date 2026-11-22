@@ -1,0 +1,8 @@
+"ServiceGroup","Service","Source","Hostname","IP","Sent","Received","LossPercent","MinMs","AvgMs","MaxMs","JitterMs","Status"
+"Gaming","Valorant/Riot (EU)","DNS","glz-eu-1.eu.a.pvp.net","192.0.2.10","40","40","0","20.4","22.4","37.4","2.5","OK"
+"Gaming","Valorant/Riot (EU)","DNS","glz-eu-1.eu.a.pvp.net","198.51.100.20","40","40","0","77.1","79.1","94.1","2.5","OK"
+"Gaming","Valorant/Riot (EU)","DNS","pd.eu.a.pvp.net","192.0.2.11","40","40","0","22.0","24.0","39.0","2.5","OK"
+"Gaming","Valorant/Riot (EU)","DNS","pd.eu.a.pvp.net","198.51.100.21","40","40","0","75.5","77.5","92.5","2.5","OK"
+"Gaming","Valorant/Riot (EU)","DNS","pd.eu.a.pvp.net","198.51.100.22","40","40","0","56.0","58.0","73.0","2.5","OK"
+"Streaming","YouTube","DNS","youtube.com","192.0.2.40","40","40","0","43.0","45.0","60.0","2.5","OK"
+"Streaming","YouTube","DNS","youtube.com","192.0.2.41","40","40","0","44.2","46.2","61.2","2.5","OK"

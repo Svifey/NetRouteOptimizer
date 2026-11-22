@@ -70,7 +70,8 @@ if ($decision) {
   $findings = (Get-NroPlainSummary -Decision $decision | ForEach-Object { "<li>$(ConvertTo-NroHtml $_)</li>" }) -join ''
   $tiles = New-Object System.Collections.Generic.List[string]
   if ($null -ne $decision.GatewayAvgMs) {
-    $tiles.Add("<div class=""tile""><div class=""k"">Router ping</div><div class=""v"">$(Format-NroNum $decision.GatewayAvgMs) ms</div><div class=""n"">$(Format-NroNum $decision.GatewayLossPercent)% loss &middot; $(Format-NroNum $decision.GatewayJitterMs) ms jitter</div></div>") | Out-Null
+    $routerValue = if ([double]$decision.GatewayAvgMs -lt 1) { '&lt;1 ms' } else { "$(Format-NroNum $decision.GatewayAvgMs) ms" }
+    $tiles.Add("<div class=""tile""><div class=""k"">Router ping</div><div class=""v"">$routerValue</div><div class=""n"">$(Format-NroNum $decision.GatewayLossPercent)% loss &middot; $(Format-NroNum $decision.GatewayJitterMs) ms jitter</div></div>") | Out-Null
   }
   $gamingRows = @($baseline | Where-Object { $_.ServiceGroup -eq 'Gaming' -and $_.Service -notmatch 'Discord' -and $_.Target -ne $gateway } | Where-Object { $null -ne (ConvertTo-NroNumber $_.AvgMs) })
   if ($gamingRows.Count -gt 0) {
@@ -106,17 +107,18 @@ if ($baseline.Count -gt 0) {
       Value = ConvertTo-NroNumber $r.AvgMs
       Max = ConvertTo-NroNumber $r.MaxMs
       Group = if ($isGateway) { 'Local' } else { $r.ServiceGroup }
-      Note = "$($r.LossPercent)% loss, jitter $($r.JitterMs) ms ($($r.Target))"
+      Note = if ([string]$r.Method -like 'TCP*') { "measured with $($r.Method) handshake (no ping reply) ($($r.Target))" } else { "$($r.LossPercent)% loss, jitter $($r.JitterMs) ms ($($r.Target))" }
+      Missing = 'no reply to ping or TCP'
     }
   }
-  $rows = @($rows | Sort-Object @{ Expression = { if ($_.Group -eq 'Local') { 0 } else { 1 } } }, @{ Expression = { $_.Value } })
+  $rows = @($rows | Sort-Object @{ Expression = { if ($_.Group -eq 'Local') { 0 } elseif ($null -eq $_.Value) { 2 } else { 1 } } }, @{ Expression = { $_.Value } })
   $groups = @($rows | ForEach-Object { $_.Group } | Select-Object -Unique)
   $chart = New-NroHBarChart -Rows $rows -AriaLabel 'Average ping per service'
   $table = New-NroHtmlTable -Rows $baseline -Columns @('ServiceGroup','Service','Target','AvgMs','MinMs','MaxMs','JitterMs','LossPercent') -Summary 'Show baseline table'
   $sections.Add(@"
 <section class="panel">
   <h2>Ping per service</h2>
-  <p class="sub">Average ping on your normal connection. The dark tick is the worst sample. Start at the top: if the router is slow, fix that first.</p>
+  <p class="sub">Average ping on your normal connection. The dark tick is the worst sample. Start at the top: if the router is slow, fix that first. Servers that ignore ping are measured with a TCP handshake (marked TCP); ones that answer neither are listed at the bottom.</p>
   $(New-NroLegend $groups)
   $chart
   $table
@@ -219,7 +221,8 @@ if ($monitor.Count -gt 0) {
     $peakNote = "Best hour: $($bestHour.Key.ToString('00')):00 ($(Format-NroNum $bestHour.Value) ms). Worst hour: $($worstHour.Key.ToString('00')):00 ($(Format-NroNum $worstHour.Value) ms)."
     if ($diff -ge 20) { $peakNote += " A $(Format-NroNum $diff) ms swing by time of day usually means your ISP's links get congested at peak hours - strong evidence for a support ticket." }
   }
-  $span = ($samples | Measure-Object { $_.Time.Ticks } -Minimum -Maximum)
+  # Measure-Object with a script block needs PowerShell 6+; compute the ticks first for 5.1.
+  $span = (@($samples | ForEach-Object { $_.Time.Ticks }) | Measure-Object -Minimum -Maximum)
   $spanHours = [TimeSpan]::FromTicks([long]($span.Maximum - $span.Minimum)).TotalHours
   $sections.Add(@"
 <section class="panel">
@@ -276,12 +279,15 @@ $($sections -join "`n")
   if ($ShareSafe) {
     $secrets = @{}
     if ($context) {
-      if ($context.PublicIp) { $secrets[[string]$context.PublicIp] = '[your public IP]' }
-      if ($context.DefaultGateway) { $secrets[[string]$context.DefaultGateway] = '[router]' }
-      foreach ($ip in ([string]$context.LocalIPv4 -split ',\s*')) { if ($ip) { $secrets[$ip] = '[this PC]' } }
       foreach ($ip in ([string]$context.DnsServers -split ',\s*')) { if ($ip) { $secrets[$ip] = '[current DNS]' } }
     }
     foreach ($r in ($dns | Where-Object { $_.Provider -match 'Current' })) { if ($r.Server) { $secrets[[string]$r.Server] = '[current DNS]' } }
+    if ($context) {
+      # Set last so they win when the router is also the DNS server.
+      foreach ($ip in ([string]$context.LocalIPv4 -split ',\s*')) { if ($ip) { $secrets[$ip] = '[this PC]' } }
+      if ($context.DefaultGateway) { $secrets[[string]$context.DefaultGateway] = '[router]' }
+      if ($context.PublicIp) { $secrets[[string]$context.PublicIp] = '[your public IP]' }
+    }
     $doc = Protect-NroText -Text $doc -Secrets $secrets
   }
   return $doc

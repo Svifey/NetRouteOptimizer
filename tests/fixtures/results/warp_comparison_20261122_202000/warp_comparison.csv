@@ -1,0 +1,4 @@
+"ServiceGroup","Service","Target","NormalAvgMs","WarpAvgMs","AvgDeltaMs","NormalMaxMs","WarpMaxMs","MaxDeltaMs","NormalJitterMs","WarpJitterMs","JitterDeltaMs","NormalLoss","WarpLoss"
+"Gaming","Valorant/Riot (EU)","glz-eu-1.eu.a.pvp.net","58.4","31.2","-27.2","91","44","-47","4.2","2.0","-2.2","0","0"
+"Streaming","YouTube","youtube.com","45.1","52.0","6.9","52","60","8","1.2","1.9","0.7","0","0"
+"General","Google","google.com","44.2","45.0","0.8","49","50","1","0.9","1.0","0.1","0","0"

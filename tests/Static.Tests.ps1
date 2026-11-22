@@ -49,6 +49,22 @@ Describe 'Script files' {
     ($bad -join '; ') | Should -BeNullOrEmpty
   }
 
+  It 'avoid PowerShell 6+ only syntax (scripts must run on Windows PowerShell 5.1)' {
+    $bad = foreach ($f in $files) {
+      $ast = (Get-Ast $f.FullName).Ast
+      $cmds = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in @('Measure-Object', 'measure') }, $true)
+      foreach ($c in $cmds) {
+        if (@($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }).Count -gt 0) {
+          "$($f.Name):$($c.Extent.StartLineNumber) Measure-Object with a script block"
+        }
+      }
+      # Match by type name: these AST types don't exist in 5.1, so [type] literals would throw there.
+      $ops = $ast.FindAll({ param($n) $n.GetType().Name -in @('TernaryExpressionAst', 'PipelineChainAst') }, $true)
+      foreach ($o in $ops) { "$($f.Name):$($o.Extent.StartLineNumber) ternary or && / || operator" }
+    }
+    ($bad -join '; ') | Should -BeNullOrEmpty
+  }
+
   It 'never use a bare break inside a switch that sits in a loop (it only exits the switch)' {
     $bad = foreach ($f in $files) {
       $ast = (Get-Ast $f.FullName).Ast

@@ -191,13 +191,37 @@ $gatewayJitter = if ($gatewayPing) { ConvertTo-NroDoubleOrNull $gatewayPing.Jitt
 $localLooksClean = ($null -ne $gatewayAvg -and $gatewayAvg -le 5 -and $null -ne $gatewayLoss -and $gatewayLoss -eq 0)
 $localNeedsAttention = ($null -ne $gatewayAvg -and $gatewayAvg -gt 10) -or ($null -ne $gatewayLoss -and $gatewayLoss -gt 0) -or ($null -ne $gatewayJitter -and $gatewayJitter -gt 5)
 
-$routingBottleneck = $false
-if ($routeRotation | Where-Object { $_.RouteRotationRisk -eq 'High' }) { $routingBottleneck = $true }
-if ($worstRoute -and $bestRoute) {
-  $worstMax = ConvertTo-NroDoubleOrNull $worstRoute.MaxMs
-  $bestAvg = ConvertTo-NroDoubleOrNull $bestRoute.AvgMs
-  if ($null -ne $worstMax -and $null -ne $bestAvg -and ($worstMax - $bestAvg) -gt 50) { $routingBottleneck = $true }
+# A routing problem means a route is bad compared with ITSELF (loss, big spikes) or
+# with OTHER ROUTES TO THE SAME SERVICE (rotation). Comparing different services is
+# not a routing problem: a server in Europe is simply farther away than a local CDN.
+$routeIssues = New-Object System.Collections.Generic.List[string]
+foreach ($r in ($routeRotation | Where-Object { $_.RouteRotationRisk -eq 'High' })) {
+  $routeIssues.Add("$($r.Service) ($($r.Hostname)): routes range from $($r.BestAvgMs) to $($r.WorstAvgMs) ms") | Out-Null
 }
+foreach ($r in $routePing) {
+  $avg = ConvertTo-NroDoubleOrNull $r.AvgMs
+  $max = ConvertTo-NroDoubleOrNull $r.MaxMs
+  $loss = ConvertTo-NroDoubleOrNull $r.LossPercent
+  if ($null -eq $avg) { continue }   # never answered: reported separately, not a spike
+  if ($null -ne $loss -and $loss -ge 5) {
+    $routeIssues.Add("$($r.Service) via $($r.IP): $loss% packet loss") | Out-Null
+  } elseif ($r.ServiceGroup -eq 'Gaming' -and $null -ne $max -and ($max - $avg) -gt 60) {
+    $routeIssues.Add("$($r.Service) via $($r.IP): spikes to $max ms (average $avg ms)") | Out-Null
+  }
+}
+$routingBottleneck = ($routeIssues.Count -gt 0)
+
+$noReplyTargets = @(
+  @($baselinePing) + @($routePing) |
+    Where-Object { [string]$_.AvgMs -eq '' -and $_.ServiceGroup -ne 'Local Network' } |
+    ForEach-Object { if ($_.Hostname) { "$($_.Service) ($($_.Hostname))" } else { "$($_.Service) ($($_.Target))" } } |
+    Select-Object -Unique
+)
+$tcpMeasured = @(
+  @($baselinePing) + @($routePing) |
+    Where-Object { [string]$_.Method -like 'TCP*' } |
+    ForEach-Object { $_.Service } | Select-Object -Unique
+)
 
 $dnsMatters = $false
 if ($bestDns -and $bestCurrentDns) {
@@ -458,6 +482,9 @@ $decision = [ordered]@{
   BestDnsProvider = if ($bestDns) { $bestDns.Provider } else { '' }
   BestDnsAvgMs = if ($bestDns) { ConvertTo-NroDoubleOrNull $bestDns.AvgMs } else { $null }
   CurrentDnsAvgMs = if ($bestCurrentDns) { ConvertTo-NroDoubleOrNull $bestCurrentDns.AvgMs } else { $null }
+  RouteIssues = @($routeIssues | Select-Object -First 5)
+  NoReplyTargets = $noReplyTargets
+  TcpMeasuredServices = $tcpMeasured
   HighRotationServices = @($routeRotation | Where-Object { $_.RouteRotationRisk -eq 'High' } | ForEach-Object { "$($_.Service) ($($_.Hostname)): $($_.BestAvgMs)-$($_.WorstAvgMs) ms" })
   BestSetup = [ordered]@{ Gaming = $bestGaming; General = $bestGeneral; Streaming = $bestStreaming; Downloads = $bestDownload }
   Runs = [ordered]@{
