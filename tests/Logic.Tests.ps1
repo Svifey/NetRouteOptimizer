@@ -197,10 +197,12 @@ Describe 'Fast pinger' {
   }
 
   It 'stops early when a server never answers, then falls back to TCP' {
-    Mock Send-NroIcmpEcho { $null }
+    # Count calls ourselves: Assert-MockCalled can resolve to the Pester 3 that ships with Windows.
+    $script:pings = 0
+    Mock Send-NroIcmpEcho { $script:pings++; $null }
     Mock Measure-NroTcpConnect { if ($Port -eq 443) { 20.0, 22.0, 21.0, 23.0, 24.0 } }
     $r = Invoke-NroPingSummary -Target 'game.example' -Count 30
-    Assert-MockCalled Send-NroIcmpEcho -Exactly 4 -Scope It
+    $script:pings | Should -Be 4
     $r.Method | Should -Be 'TCP 443'
     $r.AvgMs | Should -Be 22
     $r.Status | Should -Match 'no ping reply'
@@ -220,7 +222,7 @@ Describe 'Fast pinger' {
     $script:n = 0
     Mock Send-NroIcmpEcho { $script:n++; if ($script:n -le 2) { 5.0 } else { $null } }
     $r = Invoke-NroPingSummary -Target 'flaky.example' -Count 8 -IntervalMs 0
-    Assert-MockCalled Send-NroIcmpEcho -Exactly 8 -Scope It
+    $script:n | Should -Be 8
     $r.Received | Should -Be 2
     $r.LossPercent | Should -Be 75
   }
