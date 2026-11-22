@@ -1,0 +1,38 @@
+{
+  "GeneratedAt": "2026-11-22T20:30:00",
+  "FinalAnswer": "Use WARP if it beats normal route",
+  "FinalReason": "WARP improved at least one important service group without broadly hurting the others.",
+  "LocalLooksClean": true,
+  "LocalNeedsAttention": false,
+  "RoutingBottleneck": true,
+  "DnsMatters": true,
+  "WarpTested": true,
+  "WarpHelped": true,
+  "WarpHurt": false,
+  "GamingWarpAvgDeltaMs": -27.2,
+  "WireGuardTested": false,
+  "WireGuardHelped": false,
+  "GatewayAvgMs": 1.1,
+  "GatewayLossPercent": 0,
+  "GatewayJitterMs": 0.3,
+  "BestDnsProvider": "Cloudflare primary",
+  "BestDnsAvgMs": 14.6,
+  "CurrentDnsAvgMs": 31.0,
+  "HighRotationServices": [
+    "Valorant/Riot (EU) (glz-eu-1.eu.a.pvp.net): 22.4-79.1 ms"
+  ],
+  "BestSetup": {
+    "Gaming": "WARP",
+    "General": "Normal",
+    "Streaming": "Normal",
+    "Downloads": "Normal"
+  },
+  "Runs": {
+    "Baseline": "baseline_20261122_200000",
+    "Dns": "dns_benchmark_20261122_200500",
+    "Route": "route_benchmark_20261122_201000",
+    "Warp": "warp_comparison_20261122_202000",
+    "WireGuard": "",
+    "NoTunnel": ""
+  }
+}

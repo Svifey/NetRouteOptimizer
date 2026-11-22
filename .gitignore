@@ -1,5 +1,5 @@
 # Test results contain your local IP, gateway, public IP and traceroutes. Never commit them.
-results/
+/results/
 *.zip
 GAMING_CHECKLIST.md
 

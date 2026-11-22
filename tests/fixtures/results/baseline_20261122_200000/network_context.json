@@ -1,0 +1,15 @@
+{
+  "CapturedAt": "2026-11-22T20:00:00",
+  "ActiveAdapter": "Ethernet",
+  "InterfaceDescription": "Test NIC",
+  "Status": "Up",
+  "LinkSpeed": "1 Gbps",
+  "MediaType": "802.3",
+  "LocalIPv4": "192.168.1.23",
+  "DefaultGateway": "192.168.1.1",
+  "DnsServers": "192.168.1.1, 203.0.113.53",
+  "PublicIp": "203.0.113.77",
+  "WarpAppearsActive": false,
+  "WarpAdapterDetected": false,
+  "WarpDetectionMethod": "adapter"
+}
