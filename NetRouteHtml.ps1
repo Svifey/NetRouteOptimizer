@@ -119,12 +119,14 @@ function New-NroHBarChart {
     [string]$Unit = 'ms',
     [string]$AriaLabel = 'Bar chart'
   )
-  $rows = @($Rows | Where-Object { $null -ne $_.Value })
-  if ($rows.Count -eq 0) { return '<p class="muted">No data.</p>' }
-  $labelW = 230; $plotW = 520; $valueW = 70; $rowH = 26; $barH = 14; $top = 8; $axisH = 24
+  # Rows without a value are drawn as a labelled "no reply" line instead of disappearing.
+  $rows = @($Rows | Where-Object { $null -ne $_.Value -or $_.Missing })
+  $valued = @($rows | Where-Object { $null -ne $_.Value })
+  if ($valued.Count -eq 0 -and $rows.Count -eq 0) { return '<p class="muted">No data.</p>' }
+  $labelW = 230; $plotW = 500; $valueW = 90; $rowH = 26; $barH = 14; $top = 8; $axisH = 24
   $width = $labelW + $plotW + $valueW
   $height = $top + $rows.Count * $rowH + $axisH
-  $maxValue = ($rows | ForEach-Object { if ($null -ne $_.Max) { [double]$_.Max } else { [double]$_.Value } } | Measure-Object -Maximum).Maximum
+  $maxValue = if ($valued.Count) { ($valued | ForEach-Object { if ($null -ne $_.Max) { [double]$_.Max } else { [double]$_.Value } } | Measure-Object -Maximum).Maximum } else { 10 }
   $scaleMax = Get-NroNiceMax $maxValue
   $sb = New-Object System.Text.StringBuilder
   [void]$sb.Append("<svg class=""chart"" viewBox=""0 0 $width $height"" role=""img"" aria-label=""$(ConvertTo-NroHtml $AriaLabel)"">")
@@ -138,6 +140,14 @@ function New-NroHBarChart {
   $i = 0
   foreach ($row in $rows) {
     $y = $top + $i * $rowH
+    if ($null -eq $row.Value) {
+      [void]$sb.Append("<g class=""mark""><title>$(ConvertTo-NroHtml "$($row.Label): $($row.Missing)")</title>")
+      [void]$sb.Append("<rect class=""hit"" x=""0"" y=""$y"" width=""$width"" height=""$rowH""/>")
+      [void]$sb.Append("<text class=""label"" x=""$($labelW - 10)"" y=""$($y + $rowH / 2 + 4)"" text-anchor=""end"">$(ConvertTo-NroHtml (Get-NroShortLabel $row.Label))</text>")
+      [void]$sb.Append("<text class=""axis"" x=""$($labelW + 6)"" y=""$($y + $rowH / 2 + 4)"">$(ConvertTo-NroHtml $row.Missing)</text></g>")
+      $i++
+      continue
+    }
     $value = [double]$row.Value
     $w = [Math]::Max(2, $plotW * $value / $scaleMax)
     $cls = Get-NroGroupClass $row.Group
@@ -152,7 +162,9 @@ function New-NroHBarChart {
       $mx = $labelW + $plotW * [double]$row.Max / $scaleMax
       [void]$sb.Append("<line class=""tick"" x1=""$(Format-NroNum $mx '0.#')"" x2=""$(Format-NroNum $mx '0.#')"" y1=""$($y + 5)"" y2=""$($y + $rowH - 5)""/>")
     }
-    [void]$sb.Append("<text class=""value"" x=""$($labelW + $plotW + 8)"" y=""$($y + $rowH / 2 + 4)"">$(Format-NroNum $value) $Unit</text>")
+    $valueText = if ($value -lt 1 -and $Unit -eq 'ms') { '&lt;1 ms' } else { "$(Format-NroNum $value) $Unit" }
+    if ($row.Note -match 'TCP') { $valueText += ' TCP' }
+    [void]$sb.Append("<text class=""value"" x=""$($labelW + $plotW + 8)"" y=""$($y + $rowH / 2 + 4)"">$valueText</text>")
     [void]$sb.Append('</g>')
     $i++
   }

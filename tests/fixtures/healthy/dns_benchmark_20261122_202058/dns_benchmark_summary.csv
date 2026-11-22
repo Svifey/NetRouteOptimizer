@@ -1,0 +1,4 @@
+"Provider","Server","AvgMs","MinMs","MaxMs","SuccessfulQueries","FailedQueries"
+"Current DNS 1","192.168.1.1","2.27","0.59","44.89","70","0"
+"Cloudflare primary","1.1.1.1","12.43","4.28","63.31","70","0"
+"Google primary","8.8.8.8","36.71","5.04","70.46","70","0"

@@ -14,6 +14,14 @@
 - **Release workflow**: tag `vX.Y.Z` to build the zip, publish a GitHub release with its SHA256, and update the Scoop manifest.
 - **Scoop manifest** (`scoop/netrouteoptimizer.json`) with `netrouteoptimizer` and `nro-diagnose` commands.
 
+### Fixed (from the first real-world run)
+- **Diagnose took over an hour instead of a few minutes.** Pinging now uses .NET directly: 1 s timeout, ~5 pings per second, and servers that don't answer the first 4 pings are skipped instead of waiting out every timeout. Traceroutes use 500 ms waits and only cover the best and worst answering route per gaming hostname (or any hostname with a 25 ms+ spread).
+- **Servers that ignore ping are measured with a TCP handshake** (port 443, then 80) instead of disappearing from the report. Ones that answer neither are listed as "no reply" in the chart and named in the summary.
+- **False "big ping spikes" alarm**: the report compared the worst spike on one service (e.g. Twitch in Europe) with the best average on another (a local CDN). A routing problem now means loss or spikes on the same route, or very different routes to the same service; the summary names the route.
+- Sub-millisecond router replies show as "under 1 ms" instead of "0 ms".
+- Share-safe reports label the router as `[router]` even when it is also the DNS server.
+- Unknown hostnames give a readable error ("No such host is known").
+
 ### Changed
 - The menu is grouped into tests, results and settings, and shows the selected game.
 - The export-zip option warns that raw results contain IP addresses.

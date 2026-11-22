@@ -57,6 +57,7 @@ $pingRows = foreach ($target in $targetItems) {
     MaxMs = $ping.MaxMs
     JitterMs = $ping.JitterMs
     Status = $ping.Status
+    Method = $ping.Method
   }
 }
 Save-NroTable -Data $pingRows -CsvPath (Join-Path $runRoot 'baseline_ping.csv') -TextPath (Join-Path $runRoot 'baseline_ping.txt')
