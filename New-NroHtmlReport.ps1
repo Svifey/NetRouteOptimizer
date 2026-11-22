@@ -219,7 +219,8 @@ if ($monitor.Count -gt 0) {
     $peakNote = "Best hour: $($bestHour.Key.ToString('00')):00 ($(Format-NroNum $bestHour.Value) ms). Worst hour: $($worstHour.Key.ToString('00')):00 ($(Format-NroNum $worstHour.Value) ms)."
     if ($diff -ge 20) { $peakNote += " A $(Format-NroNum $diff) ms swing by time of day usually means your ISP's links get congested at peak hours - strong evidence for a support ticket." }
   }
-  $span = ($samples | Measure-Object { $_.Time.Ticks } -Minimum -Maximum)
+  # Measure-Object with a script block needs PowerShell 6+; compute the ticks first for 5.1.
+  $span = (@($samples | ForEach-Object { $_.Time.Ticks }) | Measure-Object -Minimum -Maximum)
   $spanHours = [TimeSpan]::FromTicks([long]($span.Maximum - $span.Minimum)).TotalHours
   $sections.Add(@"
 <section class="panel">
